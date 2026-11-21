@@ -247,7 +247,7 @@ async function resizeTestWindow(runtime, size) {
   assert(running(runtime.child), '测试进程已退出，拒绝调整窗口');
   assert(Number.isInteger(size.width) && size.width > 0 && Number.isInteger(size.height) && size.height > 0, '窗口尺寸必须是正整数');
   // CDP 的 viewport 仿真不等于原生窗口变化；仅调整本脚本持有的子进程窗口，按其 DPI 换算客户区。
-  await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+  const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -273,10 +273,17 @@ if($smokeDpi -eq 0){throw '无法读取测试窗口 DPI'}
 $smokeWidth=[int][Math]::Round(${size.width}*$smokeDpi/96)+($smokeOuter.Right-$smokeOuter.Left)-($smokeClient.Right-$smokeClient.Left)
 $smokeHeight=[int][Math]::Round(${size.height}*$smokeDpi/96)+($smokeOuter.Bottom-$smokeOuter.Top)-($smokeClient.Bottom-$smokeClient.Top)
 if(-not [SmokeWindow]::SetWindowPos($smokeWindow,[IntPtr]::Zero,0,0,$smokeWidth,$smokeHeight,0x0016)){throw '调整测试窗口失败'}
+if(-not [SmokeWindow]::GetClientRect($smokeWindow,[ref]$smokeClient)){throw '无法复核调整后的客户区'}
+@{width=$smokeClient.Right-$smokeClient.Left;height=$smokeClient.Bottom-$smokeClient.Top;dpi=$smokeDpi} | ConvertTo-Json -Compress
 `], { windowsHide: true, timeout: START_TIMEOUT_MS });
-  await runtime.page.evaluate(() => new Promise((resolve) => {
-    window.requestAnimationFrame(() => window.requestAnimationFrame(resolve));
-  }));
+  const client = /** @type {{width: number, height: number, dpi: number}} */ (JSON.parse(stdout));
+  assert(Math.abs(client.width - (size.width * client.dpi / 96)) <= 1
+    && Math.abs(client.height - (size.height * client.dpi / 96)) <= 1, `客户区未达到目标尺寸：${JSON.stringify({ size, client })}`);
+  await runtime.page.waitForFunction(({ width, height }) => {
+    const scale = window.devicePixelRatio;
+    return Math.abs((window.innerWidth * scale) - width) <= 1 && Math.abs((window.innerHeight * scale) - height) <= 1;
+  }, client);
+  return client;
 }
 
 /** @param {Page} page @param {string} screenshotName */
@@ -324,6 +331,8 @@ async function visualLayout(page, screenshotName) {
       ),
       mainLeft: main.getBoundingClientRect().left,
       mainWidth: main.getBoundingClientRect().width,
+      mainRight: main.getBoundingClientRect().right,
+      mainBottom: main.getBoundingClientRect().bottom,
       navigationRight: side.getBoundingClientRect().right,
       contentLeft: rect.left,
       contentRight: rect.right,
@@ -344,6 +353,7 @@ async function visualLayout(page, screenshotName) {
       },
       titlebarHeight: captionRect?.height ?? 0,
       titlebarAtTop: captionRect?.top === 0,
+      titlebarRight: captionRect.right,
       navigationBrandCount: side.querySelectorAll('.brand').length,
     };
   });
@@ -353,6 +363,9 @@ async function visualLayout(page, screenshotName) {
   assert(layout.horizontalOverflow <= 1, `${layout.view} 出现页面级横向溢出：${JSON.stringify(layout)}`);
   assert.equal(layout.titlebarHeight, 36, '沉浸标题栏高度不正确');
   assert(layout.titlebarAtTop, '沉浸标题栏未固定在顶部');
+  assert(Math.abs(layout.titlebarRight - layout.viewport.width) <= 1
+    && Math.abs(layout.mainRight - layout.viewport.width) <= 1
+    && Math.abs(layout.mainBottom - layout.viewport.height) <= 1, `标题栏或正文未铺满客户区：${JSON.stringify(layout)}`);
   assert(layout.navigationToggle.titleGap >= 4 && layout.navigationToggle.titleGap <= 16, '导航开关没有紧邻标题文字右侧');
   assert(layout.navigationToggle.insideTitlebar && layout.navigationToggle.beforeWindowControls, '导航开关越过标题栏或覆盖窗口控制区');
   assert(layout.navigationToggle.width >= 28 && layout.navigationToggle.height >= 28 && layout.navigationToggle.receivesPointer, '导航开关点击区域不足或被标题栏遮挡');
@@ -606,7 +619,7 @@ async function desktopVisualSmoke(runtime) {
   try {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     for (const size of VISUAL_WINDOW_SIZES) {
-      await resizeTestWindow(runtime, size);
+      const nativeClient = await resizeTestWindow(runtime, size);
       await page.locator('.nav[data-view="dashboard"]').click();
       for (const selector of ['#home-version-label', '#stat-total', '#stat-wrong', '#stat-records', '#stat-today-count', '#stat-today-rate', '#stat-review-due', '#stat-total-practice']) {
         const text = page.locator(selector);
@@ -638,7 +651,7 @@ async function desktopVisualSmoke(runtime) {
       await page.locator('#import.view.active').waitFor({ state: 'visible' });
       const importLayout = await visualLayout(page, `mist-blue-import-${size.name}.png`);
       if (size.name === 'minimum') { scrollbars = await scrollbarSmoke(page); }
-      snapshots.push({ requestedWindow: size, home, collapsed, collapseMotion, expandMotion, import: importLayout });
+      snapshots.push({ requestedWindow: size, nativeClient, home, collapsed, collapseMotion, expandMotion, import: importLayout });
     }
   } finally {
     await page.emulateMedia({ reducedMotion: null });

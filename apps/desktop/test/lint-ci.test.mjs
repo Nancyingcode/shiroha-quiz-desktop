@@ -285,6 +285,10 @@ async function ciEntryFixture(t, change) {
   const styles = path.join(f.temporary, 'apps/web/styles');
   await mkdir(styles);
   await writeFile(path.join(styles, 'controls-and-feedback.css'), '.control { color: red; }\n');
+  await writeFile(path.join(styles, 'bank-and-study-tools.css'), '.study { color: red; }\n');
+  const scss = path.join(f.temporary, 'apps/web-scss');
+  await mkdir(scss);
+  await writeFile(path.join(scss, 'bank-and-study-tools.scss'), '.study { color: red; }\n');
   const base = commit(f, 'initial');
   git(f, ['switch', '-c', 'feature']);
   await change(f.temporary);
@@ -365,21 +369,22 @@ test('a CSS-only deletion runs the CSS check once and propagates its failure', a
   assert.doesNotMatch(result.stdout, /^(?:styles:check|lint:scss)$/m);
 });
 
-test('an SCSS partial alone triggers the SCSS lint and generated CSS check', async (t) => {
-  const { runCi } = await ciEntryFixture(t, async (root) => {
-    const directory = path.join(root, 'apps/web-scss');
-    await mkdir(directory);
-    await writeFile(path.join(directory, '_new.SCSS'), '@mixin label { color: black; }\n');
+for (const name of ['_new.SCSS', 'bank-and-study-tools.scss']) {
+  test(`changing only ${name} triggers SCSS lint and the generated CSS check`, async (t) => {
+    const { runCi } = await ciEntryFixture(t, (root) => writeFile(
+      path.join(root, 'apps/web-scss', name),
+      '@mixin label { color: black; }\n',
+    ));
+    const result = runCi('yes');
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stdout, /CI lint: changed/);
+    assert.match(result.stdout, /^lint:scss$/m);
+    assert.match(result.stdout, /^styles:check$/m);
+    assert.doesNotMatch(result.stdout, /^lint:css$/m);
   });
-  const result = runCi('yes');
-  assert.equal(result.status, 1, result.stderr + result.stdout);
-  assert.match(result.stdout, /CI lint: changed/);
-  assert.match(result.stdout, /^lint:scss$/m);
-  assert.match(result.stdout, /^styles:check$/m);
-  assert.doesNotMatch(result.stdout, /^lint:css$/m);
-});
+}
 
-for (const name of ['ai-panels.css', 'controls-and-feedback.css']) {
+for (const name of ['ai-panels.css', 'controls-and-feedback.css', 'bank-and-study-tools.css']) {
   test(`editing only ${name} triggers CSS lint and the generated CSS check`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => writeFile(
       path.join(root, 'apps/web/styles', name),
@@ -394,17 +399,17 @@ for (const name of ['ai-panels.css', 'controls-and-feedback.css']) {
   });
 }
 
-test('deleting only the generated feedback CSS runs both CSS and consistency checks', async (t) => {
-  const { runCi } = await ciEntryFixture(t, (root) => unlink(
-    path.join(root, 'apps/web/styles/controls-and-feedback.css'),
-  ));
-  const result = runCi('yes');
-  assert.equal(result.status, 1, result.stderr + result.stdout);
-  assert.match(result.stdout, /CI lint: changed/);
-  assert.match(result.stdout, /^lint:css$/m);
-  assert.match(result.stdout, /^styles:check$/m);
-  assert.doesNotMatch(result.stdout, /^lint:scss$/m);
-});
+for (const name of ['controls-and-feedback.css', 'bank-and-study-tools.css']) {
+  test(`deleting only ${name} runs both CSS and consistency checks`, async (t) => {
+    const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web/styles', name)));
+    const result = runCi('yes');
+    assert.equal(result.status, 1, result.stderr + result.stdout);
+    assert.match(result.stdout, /CI lint: changed/);
+    assert.match(result.stdout, /^lint:css$/m);
+    assert.match(result.stdout, /^styles:check$/m);
+    assert.doesNotMatch(result.stdout, /^lint:scss$/m);
+  });
+}
 
 for (const name of ['styles.mjs', 'styles-targets.mjs']) {
   test(`changing only ${name} requires the full check`, async (t) => {
