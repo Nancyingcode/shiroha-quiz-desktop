@@ -22,6 +22,8 @@ async function stylesFixture(t) {
   const feedbackCss = path.join(path.dirname(css), 'controls-and-feedback.css');
   const bankScss = path.join(path.dirname(scss), 'bank-and-study-tools.scss');
   const bankCss = path.join(path.dirname(css), 'bank-and-study-tools.css');
+  const focusScss = path.join(path.dirname(scss), 'focus-panels-and-stats.scss');
+  const focusCss = path.join(path.dirname(css), 'focus-panels-and-stats.css');
   const dashboardScss = path.join(path.dirname(scss), 'dashboard-and-media.scss');
   const dashboardCss = path.join(path.dirname(css), 'dashboard-and-media.css');
   await mkdir(path.dirname(scss));
@@ -29,6 +31,7 @@ async function stylesFixture(t) {
   await writeFile(scss, '@mixin label { color: var(--muted); }\r\n.panel { @include label; }\r\n');
   await writeFile(feedbackScss, '.control:focus { outline-offset: -2px; }\n');
   await writeFile(bankScss, '.study:focus { outline-offset: -1px; }\n');
+  await writeFile(focusScss, '.focus-rail { top: var(--rail-top, 18px); }\n');
   await writeFile(dashboardScss, '.dashboard-artwork { object-fit: contain; }\n');
   await copyScript(project, 'styles.mjs');
   await copyScript(project, 'styles-targets.mjs');
@@ -41,6 +44,8 @@ async function stylesFixture(t) {
     feedbackCss,
     bankScss,
     bankCss,
+    focusScss,
+    focusCss,
     dashboardScss,
     dashboardCss,
   };
@@ -52,14 +57,15 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
     css,
     feedbackCss,
     bankCss,
+    focusCss,
     dashboardCss,
   } = await stylesFixture(t);
-  const outputs = [css, feedbackCss, bankCss, dashboardCss];
+  const outputs = [css, feedbackCss, bankCss, focusCss, dashboardCss];
 
   const missing = run('styles.mjs', ['--check']);
   assert.notEqual(missing.status, 0, missing.stdout);
   assert.match(missing.stderr, /ai-panels\.css.*controls-and-feedback\.css.*bank-and-study-tools\.css.*styles:build/s);
-  assert.match(missing.stderr, /dashboard-and-media\.css.*styles:build/s);
+  assert.match(missing.stderr, /focus-panels-and-stats\.css.*dashboard-and-media\.css.*styles:build/s);
   for (const output of outputs) {
     await assert.rejects(readFile(output), { code: 'ENOENT' });
   }
@@ -69,6 +75,7 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
   const generated = await readFile(css, 'utf8');
   const feedback = await readFile(feedbackCss, 'utf8');
   const bank = await readFile(bankCss, 'utf8');
+  const focus = await readFile(focusCss, 'utf8');
   const dashboard = await readFile(dashboardCss, 'utf8');
   assert.match(generated, /^\/\*.*ai-panels\.scss.*styles:build.*\*\/\n/);
   assert(generated.endsWith('.panel {\n  color: var(--muted);\n}\n'));
@@ -79,6 +86,9 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
   assert.match(bank, /^\/\*.*bank-and-study-tools\.scss.*styles:build.*\*\/\n/);
   assert(bank.endsWith('.study:focus {\n  outline-offset: -1px;\n}\n'));
   assert.doesNotMatch(bank, /\r|sourceMappingURL/);
+  assert.match(focus, /^\/\*.*focus-panels-and-stats\.scss.*styles:build.*\*\/\n/);
+  assert(focus.endsWith('.focus-rail {\n  top: var(--rail-top, 18px);\n}\n'));
+  assert.doesNotMatch(focus, /\r|sourceMappingURL/);
   assert.match(dashboard, /^\/\*.*dashboard-and-media\.scss.*styles:build.*\*\/\n/);
   assert(dashboard.endsWith('.dashboard-artwork {\n  object-fit: contain;\n}\n'));
   assert.doesNotMatch(dashboard, /\r|sourceMappingURL/);
@@ -124,6 +134,8 @@ test('failed SCSS compilation or a linked output directory preserves existing CS
     feedbackCss,
     bankScss,
     bankCss,
+    focusScss,
+    focusCss,
     dashboardScss,
     dashboardCss,
   } = await stylesFixture(t);
@@ -131,12 +143,13 @@ test('failed SCSS compilation or a linked output directory preserves existing CS
     [css, '/* existing AI CSS */\n'],
     [feedbackCss, '/* existing feedback CSS */\n'],
     [bankCss, '/* existing bank CSS */\n'],
+    [focusCss, '/* existing focus CSS */\n'],
     [dashboardCss, '/* existing dashboard CSS */\n'],
   ];
   for (const [file, contents] of existing) {
     await writeFile(file, contents);
   }
-  for (const input of [scss, feedbackScss, bankScss, dashboardScss]) {
+  for (const input of [scss, feedbackScss, bankScss, focusScss, dashboardScss]) {
     const source = await readFile(input);
     await appendFile(input, '.broken {');
     for (const mode of ['--build', '--check']) {
@@ -172,6 +185,8 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
     feedbackCss,
     bankScss,
     bankCss,
+    focusScss,
+    focusCss,
     dashboardScss,
     dashboardCss,
   } = await stylesFixture(t);
@@ -191,7 +206,7 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
     assert.deepEqual(await readdir(dist), ['index.html']);
     assert.equal(await readFile(path.join(dist, 'index.html'), 'utf8'), 'previous desktop build');
   };
-  for (const artifact of [css, feedbackCss, bankCss, dashboardCss]) {
+  for (const artifact of [css, feedbackCss, bankCss, focusCss, dashboardCss]) {
     const generated = await readFile(artifact);
     const edited = '/* manually edited CSS */\n';
     await writeFile(artifact, edited);
@@ -202,6 +217,7 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
 
   for (const [source, artifact] of [
     [bankScss, bankCss],
+    [focusScss, focusCss],
     [dashboardScss, dashboardCss],
   ]) {
     const previous = await readFile(artifact);
