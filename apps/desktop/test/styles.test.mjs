@@ -22,11 +22,14 @@ async function stylesFixture(t) {
   const feedbackCss = path.join(path.dirname(css), 'controls-and-feedback.css');
   const bankScss = path.join(path.dirname(scss), 'bank-and-study-tools.scss');
   const bankCss = path.join(path.dirname(css), 'bank-and-study-tools.css');
+  const dashboardScss = path.join(path.dirname(scss), 'dashboard-and-media.scss');
+  const dashboardCss = path.join(path.dirname(css), 'dashboard-and-media.css');
   await mkdir(path.dirname(scss));
   await mkdir(path.dirname(css));
   await writeFile(scss, '@mixin label { color: var(--muted); }\r\n.panel { @include label; }\r\n');
   await writeFile(feedbackScss, '.control:focus { outline-offset: -2px; }\n');
   await writeFile(bankScss, '.study:focus { outline-offset: -1px; }\n');
+  await writeFile(dashboardScss, '.dashboard-artwork { object-fit: contain; }\n');
   await copyScript(project, 'styles.mjs');
   await copyScript(project, 'styles-targets.mjs');
   return {
@@ -38,6 +41,8 @@ async function stylesFixture(t) {
     feedbackCss,
     bankScss,
     bankCss,
+    dashboardScss,
+    dashboardCss,
   };
 }
 
@@ -47,12 +52,14 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
     css,
     feedbackCss,
     bankCss,
+    dashboardCss,
   } = await stylesFixture(t);
-  const outputs = [css, feedbackCss, bankCss];
+  const outputs = [css, feedbackCss, bankCss, dashboardCss];
 
   const missing = run('styles.mjs', ['--check']);
   assert.notEqual(missing.status, 0, missing.stdout);
   assert.match(missing.stderr, /ai-panels\.css.*controls-and-feedback\.css.*bank-and-study-tools\.css.*styles:build/s);
+  assert.match(missing.stderr, /dashboard-and-media\.css.*styles:build/s);
   for (const output of outputs) {
     await assert.rejects(readFile(output), { code: 'ENOENT' });
   }
@@ -62,6 +69,7 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
   const generated = await readFile(css, 'utf8');
   const feedback = await readFile(feedbackCss, 'utf8');
   const bank = await readFile(bankCss, 'utf8');
+  const dashboard = await readFile(dashboardCss, 'utf8');
   assert.match(generated, /^\/\*.*ai-panels\.scss.*styles:build.*\*\/\n/);
   assert(generated.endsWith('.panel {\n  color: var(--muted);\n}\n'));
   assert.doesNotMatch(generated, /\r|sourceMappingURL/);
@@ -71,6 +79,9 @@ test('styles:check is read-only and styles:build writes a stable CSS file', asyn
   assert.match(bank, /^\/\*.*bank-and-study-tools\.scss.*styles:build.*\*\/\n/);
   assert(bank.endsWith('.study:focus {\n  outline-offset: -1px;\n}\n'));
   assert.doesNotMatch(bank, /\r|sourceMappingURL/);
+  assert.match(dashboard, /^\/\*.*dashboard-and-media\.scss.*styles:build.*\*\/\n/);
+  assert(dashboard.endsWith('.dashboard-artwork {\n  object-fit: contain;\n}\n'));
+  assert.doesNotMatch(dashboard, /\r|sourceMappingURL/);
   assert.deepEqual((await readdir(path.dirname(css))).sort(), outputs.map((output) => path.basename(output)).sort());
   await Promise.all(outputs.map((output) => utimes(output, 1000000000, 1000000000)));
   const modificationTimes = () => Promise.all(outputs.map(async (output) => (await stat(output)).mtimeMs));
@@ -113,16 +124,19 @@ test('failed SCSS compilation or a linked output directory preserves existing CS
     feedbackCss,
     bankScss,
     bankCss,
+    dashboardScss,
+    dashboardCss,
   } = await stylesFixture(t);
   const existing = [
     [css, '/* existing AI CSS */\n'],
     [feedbackCss, '/* existing feedback CSS */\n'],
     [bankCss, '/* existing bank CSS */\n'],
+    [dashboardCss, '/* existing dashboard CSS */\n'],
   ];
   for (const [file, contents] of existing) {
     await writeFile(file, contents);
   }
-  for (const input of [scss, feedbackScss, bankScss]) {
+  for (const input of [scss, feedbackScss, bankScss, dashboardScss]) {
     const source = await readFile(input);
     await appendFile(input, '.broken {');
     for (const mode of ['--build', '--check']) {
@@ -158,6 +172,8 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
     feedbackCss,
     bankScss,
     bankCss,
+    dashboardScss,
+    dashboardCss,
   } = await stylesFixture(t);
   await copyScript(project, 'prepare-web.mjs');
   const built = run('styles.mjs', ['--build']);
@@ -175,7 +191,7 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
     assert.deepEqual(await readdir(dist), ['index.html']);
     assert.equal(await readFile(path.join(dist, 'index.html'), 'utf8'), 'previous desktop build');
   };
-  for (const artifact of [css, feedbackCss, bankCss]) {
+  for (const artifact of [css, feedbackCss, bankCss, dashboardCss]) {
     const generated = await readFile(artifact);
     const edited = '/* manually edited CSS */\n';
     await writeFile(artifact, edited);
@@ -184,20 +200,25 @@ test('generated CSS checks reject missing, edited or stale artifacts without rep
     await writeFile(artifact, generated);
   }
 
-  const previousBank = await readFile(bankCss);
-  await unlink(bankCss);
-  await checkRejection(bankCss);
-  await assert.rejects(readFile(bankCss), { code: 'ENOENT' });
-  await writeFile(bankCss, previousBank);
+  for (const [source, artifact] of [
+    [bankScss, bankCss],
+    [dashboardScss, dashboardCss],
+  ]) {
+    const previous = await readFile(artifact);
+    await unlink(artifact);
+    await checkRejection(artifact);
+    await assert.rejects(readFile(artifact), { code: 'ENOENT' });
+    await writeFile(artifact, previous);
 
-  await appendFile(bankScss, '.study:focus-visible { outline-offset: 0; }\n');
-  await checkRejection(bankCss);
-  assert.deepEqual(await readFile(bankCss), previousBank);
-  const rebuilt = run('styles.mjs', ['--build']);
-  assert.equal(rebuilt.status, 0, rebuilt.stderr);
-  const check = run('styles.mjs', ['--check']);
-  assert.equal(check.status, 0, check.stderr);
-  assert.notDeepEqual(await readFile(bankCss), previousBank);
+    await appendFile(source, '.updated:focus-visible { outline-offset: 0; }\n');
+    await checkRejection(artifact);
+    assert.deepEqual(await readFile(artifact), previous);
+    const rebuilt = run('styles.mjs', ['--build']);
+    assert.equal(rebuilt.status, 0, rebuilt.stderr);
+    const check = run('styles.mjs', ['--check']);
+    assert.equal(check.status, 0, check.stderr);
+    assert.notDeepEqual(await readFile(artifact), previous);
+  }
 });
 
 test('SCSS lint checks valid mixins and rejects unknown directives in partials', async (t) => {
