@@ -203,7 +203,7 @@ test('CSS lint rejects unknown animation names in the splash card', async (t) =>
 
   const fragment = path.join(project, '../web/styles/app-shell.css');
   const source = await readFile(fragment, 'utf8');
-  const misspelled = source.replace('animation:splashCardIn ', 'animation:splashCadrIn ');
+  const misspelled = source.replace(/(\banimation\s*:\s*)splashCardIn\b/, '$1splashCadrIn');
   assert.notEqual(misspelled, source);
   await writeFile(fragment, misspelled);
   const rejected = runCssLint(project);
