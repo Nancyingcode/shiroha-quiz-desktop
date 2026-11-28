@@ -289,12 +289,14 @@ async function ciEntryFixture(t, change) {
   await writeFile(path.join(styles, 'focus-panels-and-stats.css'), '.focus-rail { top: 18px; }\n');
   await writeFile(path.join(styles, 'dashboard-and-media.css'), '.dashboard { color: red; }\n');
   await writeFile(path.join(styles, 'app-shell.css'), '.main { margin-left: auto; }\n');
+  await writeFile(path.join(styles, 'responsive-artwork.css'), '.artwork { max-width: 144px; }\n');
   const scss = path.join(f.temporary, 'apps/web-scss');
   await mkdir(scss);
   await writeFile(path.join(scss, 'bank-and-study-tools.scss'), '.study { color: red; }\n');
   await writeFile(path.join(scss, 'focus-panels-and-stats.scss'), '.focus-rail { top: 18px; }\n');
   await writeFile(path.join(scss, 'dashboard-and-media.scss'), '.dashboard { color: red; }\n');
   await writeFile(path.join(scss, 'app-shell.scss'), '.main { margin-left: auto; }\n');
+  await writeFile(path.join(scss, 'responsive-artwork.scss'), '.artwork { max-width: 144px; }\n');
   const base = commit(f, 'initial');
   git(f, ['switch', '-c', 'feature']);
   await change(f.temporary);
@@ -377,6 +379,7 @@ test('a CSS-only deletion runs the CSS check once and propagates its failure', a
 
 for (const name of [
   '_new.SCSS', 'bank-and-study-tools.scss', 'focus-panels-and-stats.scss', 'dashboard-and-media.scss', 'app-shell.scss',
+  'responsive-artwork.scss',
 ]) {
   test(`changing only ${name} triggers SCSS lint and the generated CSS check`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => writeFile(
@@ -394,7 +397,7 @@ for (const name of [
 
 for (const name of [
   'ai-panels.css', 'controls-and-feedback.css', 'bank-and-study-tools.css',
-  'focus-panels-and-stats.css', 'dashboard-and-media.css', 'app-shell.css',
+  'focus-panels-and-stats.css', 'dashboard-and-media.css', 'app-shell.css', 'responsive-artwork.css',
 ]) {
   test(`editing only ${name} triggers CSS lint and the generated CSS check`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => writeFile(
@@ -412,7 +415,7 @@ for (const name of [
 
 for (const name of [
   'controls-and-feedback.css', 'bank-and-study-tools.css', 'focus-panels-and-stats.css',
-  'dashboard-and-media.css', 'app-shell.css',
+  'dashboard-and-media.css', 'app-shell.css', 'responsive-artwork.css',
 ]) {
   test(`deleting only ${name} runs both CSS and consistency checks`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web/styles', name)));
