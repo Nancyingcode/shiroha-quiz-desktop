@@ -5,6 +5,7 @@ export const styleTargets = [
   'focus-panels-and-stats',
   'dashboard-and-media',
   'app-shell',
+  'responsive-artwork',
 ].map((name) => ({
   source: `apps/web-scss/${name}.scss`,
   output: `apps/web/styles/${name}.css`,
