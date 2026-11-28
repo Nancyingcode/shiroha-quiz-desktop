@@ -284,6 +284,7 @@ async function ciEntryFixture(t, change) {
   await writeFile(path.join(f.temporary, 'apps/web/styles.css'), 'body { color: black; }\n');
   const styles = path.join(f.temporary, 'apps/web/styles');
   await mkdir(styles);
+  await writeFile(path.join(styles, 'styles.css'), '.manual { color: black; }\n');
   await writeFile(path.join(styles, 'controls-and-feedback.css'), '.control { color: red; }\n');
   await writeFile(path.join(styles, 'bank-and-study-tools.css'), '.study { color: red; }\n');
   await writeFile(path.join(styles, 'focus-panels-and-stats.css'), '.focus-rail { top: 18px; }\n');
@@ -292,6 +293,7 @@ async function ciEntryFixture(t, change) {
   await writeFile(path.join(styles, 'responsive-artwork.css'), '.artwork { max-width: 144px; }\n');
   const scss = path.join(f.temporary, 'apps/web-scss');
   await mkdir(scss);
+  await writeFile(path.join(scss, 'styles.scss'), 'body { color: black; }\n');
   await writeFile(path.join(scss, 'bank-and-study-tools.scss'), '.study { color: red; }\n');
   await writeFile(path.join(scss, 'focus-panels-and-stats.scss'), '.focus-rail { top: 18px; }\n');
   await writeFile(path.join(scss, 'dashboard-and-media.scss'), '.dashboard { color: red; }\n');
@@ -367,8 +369,8 @@ test('CI entry rejects lint errors and a failed full fallback using the actual c
   assert.notEqual(dirty.status, 0);
 });
 
-test('a CSS-only deletion runs the CSS check once and propagates its failure', async (t) => {
-  const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web/styles.css')));
+test('a handwritten CSS-only deletion runs the CSS check once and propagates its failure', async (t) => {
+  const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web/styles/styles.css')));
   const result = runCi('yes');
   assert.equal(result.status, 1, result.stderr + result.stdout);
   assert.match(result.stdout, /CI lint: changed/);
@@ -379,7 +381,7 @@ test('a CSS-only deletion runs the CSS check once and propagates its failure', a
 
 for (const name of [
   '_new.SCSS', 'bank-and-study-tools.scss', 'focus-panels-and-stats.scss', 'dashboard-and-media.scss', 'app-shell.scss',
-  'responsive-artwork.scss',
+  'responsive-artwork.scss', 'styles.scss',
 ]) {
   test(`changing only ${name} triggers SCSS lint and the generated CSS check`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => writeFile(
@@ -396,12 +398,13 @@ for (const name of [
 }
 
 for (const name of [
-  'ai-panels.css', 'controls-and-feedback.css', 'bank-and-study-tools.css',
-  'focus-panels-and-stats.css', 'dashboard-and-media.css', 'app-shell.css', 'responsive-artwork.css',
+  'styles/ai-panels.css', 'styles/controls-and-feedback.css', 'styles/bank-and-study-tools.css',
+  'styles/focus-panels-and-stats.css', 'styles/dashboard-and-media.css', 'styles/app-shell.css',
+  'styles/responsive-artwork.css', 'styles.css',
 ]) {
   test(`editing only ${name} triggers CSS lint and the generated CSS check`, async (t) => {
     const { runCi } = await ciEntryFixture(t, (root) => writeFile(
-      path.join(root, 'apps/web/styles', name),
+      path.join(root, 'apps/web', name),
       '.label { color: black; }\n',
     ));
     const result = runCi('yes');
@@ -414,11 +417,11 @@ for (const name of [
 }
 
 for (const name of [
-  'controls-and-feedback.css', 'bank-and-study-tools.css', 'focus-panels-and-stats.css',
-  'dashboard-and-media.css', 'app-shell.css', 'responsive-artwork.css',
+  'styles/controls-and-feedback.css', 'styles/bank-and-study-tools.css', 'styles/focus-panels-and-stats.css',
+  'styles/dashboard-and-media.css', 'styles/app-shell.css', 'styles/responsive-artwork.css', 'styles.css',
 ]) {
   test(`deleting only ${name} runs both CSS and consistency checks`, async (t) => {
-    const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web/styles', name)));
+    const { runCi } = await ciEntryFixture(t, (root) => unlink(path.join(root, 'apps/web', name)));
     const result = runCi('yes');
     assert.equal(result.status, 1, result.stderr + result.stdout);
     assert.match(result.stdout, /CI lint: changed/);
