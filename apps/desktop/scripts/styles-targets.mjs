@@ -4,6 +4,7 @@ export const styleTargets = [
   'bank-and-study-tools',
   'focus-panels-and-stats',
   'dashboard-and-media',
+  'app-shell',
 ].map((name) => ({
   source: `apps/web-scss/${name}.scss`,
   output: `apps/web/styles/${name}.css`,
