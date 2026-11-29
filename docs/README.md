@@ -40,6 +40,7 @@
 
 ## 工程与发布
 
+- [PDF.js、Tesseract.js 与 MathJax 离线资源清单及逐项升级验证](./universal/web-document-vendors.md)
 - [Web 目录整理与 app.js 第二阶段拆分设计](./superpowers/specs/2026-11-19-web-directory-app-split.md)
   - [首批查找替换拆分实施计划](./superpowers/plans/2026-11-19-web-import-find-replace.md)
   - [第二批题目富文本和图片拆分实施计划](./superpowers/plans/2026-11-19-web-question-rich-content.md)
