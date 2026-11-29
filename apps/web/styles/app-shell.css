@@ -837,7 +837,7 @@ body.exam-focus #exam-card {
     display: grid !important;
     grid-template-columns: minmax(0, 1fr) 128px !important;
     align-items: center !important;
-    min-height: 136px !important;
+    min-height: 150px !important;
     padding: 18px 18px 16px !important;
     gap: 8px !important;
     border-radius: 26px !important;
