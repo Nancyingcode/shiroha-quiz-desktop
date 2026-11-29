@@ -12,6 +12,7 @@
     "skipLibCheck": false
   },
   "include": [
+    "../web/quiz-core.js",
     "../web/platform/**/*.js",
     "../web/platform/**/*.d.ts",
     "frontend/**/*.js",
