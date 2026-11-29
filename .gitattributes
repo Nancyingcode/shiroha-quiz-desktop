@@ -2,6 +2,9 @@ test/fixtures/legacy-android-parser/samples/* linguist-vendored
 test/fixtures/legacy-android-parser/expected/* linguist-vendored
 .husky/* text eol=lf
 
+# 固定 PDF 样本的字节，xref 中保存的是对象在文件中的字节偏移。
+test/dual-platform/fixtures/*.pdf -text
+
 # 固定第三方许可原文的字节，避免 Windows 检出转换行尾后无法核对上游摘要。
 apps/desktop/third-party/codex/LICENSE -text
 apps/desktop/third-party/codex/NOTICE -text

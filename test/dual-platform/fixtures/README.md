@@ -57,6 +57,13 @@ node --test test/dual-platform/business.test.cjs test/dual-platform/format.test.
 
 最后两项是输入保全/敏感边界缺口，阶段 A 不通过删除字段、伪造输出或改业务掩盖。新增契约校验通过也不能替代后续 B/C 将它接入真实导入、存储与导出路径。
 
+## PDF.js 离线导入样本
+
+- [两页中文文字 PDF](./two-page-cmap.pdf) 使用非嵌入的 STSong-Light CID 字体和 UniGB-UCS2-H 编码。两页各一题，答案均为 A。按页面顺序提取并预览两题需要随包 CMap。
+- [JPEG 2000 扫描 PDF](./scan-jpx.pdf) 只含自建题目的像素，无文字层或嵌入字体。1200 × 600 的无损 JPEG 2000 图像经 PDF.js 渲染后，中文 OCR 应识别到“北京”。
+
+在 `apps/desktop` 运行 `pnpm run test:documents` 可验证两个样本及本地 CMap、OpenJPEG 资源响应。WebView2 的 `pnpm run test:desktop` 复用相同样本与页面断言。
+
 ## 阶段 B 更新
 
 上表为阶段 A 的历史失败记录。阶段 B 已修复全部 5 项并移除对应 TODO，保留有效断言：启动与恢复保全扩展、未来交换版本拒绝、设置白名单、ZIP 导出快照克隆。完整备份与真实整包提交现在接入 A3 校验器。详见 [阶段 B 实施记录](../README.md)。

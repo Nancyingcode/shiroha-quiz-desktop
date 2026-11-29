@@ -2,6 +2,8 @@
 (() => {
   'use strict';
 
+  const PDFJS_VERSION = '6.5.438';
+
   function pdfTextLength(text) {
     // 忽略 PDF 位置碎片带来的空白，只统计有内容的字符。
     return text.replace(/\s/g, '').length;
@@ -87,9 +89,10 @@
       if (window.__pdfjsMixed) { return window.__pdfjsMixed; }
 
       const candidates = [
-        { mode: '本地 PDF.js', module: './libs/pdf.min.mjs', worker: './libs/pdf.worker.min.mjs', assetBase: './libs/' },
-        { mode: 'CDN PDF.js/jsDelivr', module: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.7.284/build/pdf.min.mjs', worker: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.7.284/build/pdf.worker.min.mjs', assetBase: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.7.284/' },
-        { mode: 'CDN PDF.js/unpkg', module: 'https://unpkg.com/pdfjs-dist@5.7.284/build/pdf.min.mjs', worker: 'https://unpkg.com/pdfjs-dist@5.7.284/build/pdf.worker.min.mjs', assetBase: 'https://unpkg.com/pdfjs-dist@5.7.284/' },
+        // 独立缓存的主模块和 Worker 必须来自同一版本。
+        { mode: '本地 PDF.js', module: `./libs/pdf.min.mjs?v=${PDFJS_VERSION}`, worker: `./libs/pdf.worker.min.mjs?v=${PDFJS_VERSION}`, assetBase: './libs/' },
+        { mode: 'CDN PDF.js/jsDelivr', module: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.min.mjs`, worker: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`, assetBase: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/` },
+        { mode: 'CDN PDF.js/unpkg', module: `https://unpkg.com/pdfjs-dist@${PDFJS_VERSION}/build/pdf.min.mjs`, worker: `https://unpkg.com/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`, assetBase: `https://unpkg.com/pdfjs-dist@${PDFJS_VERSION}/` },
       ];
       for (const c of candidates) {
         try {
@@ -106,12 +109,14 @@
     function pdfDocumentOptions(data, loaded) {
       const options = { data };
       if (loaded && loaded.assetBase) {
+        // Worker 相对自己的模块地址取资源，须先按导入页面解析本地目录。
+        const assetBase = new URL(loaded.assetBase, document.baseURI).href;
         Object.assign(options, {
-          cMapUrl: `${loaded.assetBase}cmaps/`,
+          cMapUrl: `${assetBase}cmaps/`,
           cMapPacked: true,
-          standardFontDataUrl: `${loaded.assetBase}standard_fonts/`,
-          iccUrl: `${loaded.assetBase}iccs/`,
-          wasmUrl: `${loaded.assetBase}wasm/`,
+          standardFontDataUrl: `${assetBase}standard_fonts/`,
+          iccUrl: `${assetBase}iccs/`,
+          wasmUrl: `${assetBase}wasm/`,
           useWasm: true,
         });
       }

@@ -68,6 +68,15 @@ test('Web offline Chinese PDF and OOXML import pipeline', { timeout: 240000 }, a
     await page.goto(server.url);
     await page.locator('body[data-storage-state="ready"]').waitFor();
     const { documentSmoke } = await import('../../apps/desktop/scripts/document-smoke.mjs');
+    const pdfAssets = new Set();
+    context.on('response', (response) => {
+      const url = new URL(response.url());
+      if (url.origin === new URL(server.url).origin && response.ok()) {
+        pdfAssets.add(url.pathname);
+      }
+    });
     console.log(await documentSmoke(page, verifyOcrOutput));
+    assert(pdfAssets.has('/libs/cmaps/UniGB-UCS2-H.bcmap'), '中文文字层应从本地加载预定义 CMap');
+    assert(pdfAssets.has('/libs/wasm/openjpeg.wasm'), 'JPEG 2000 扫描页应从本地加载解码器');
   } finally { await browser?.close(); await server.close(); }
 });

@@ -19,6 +19,31 @@ function pdfFile(objects) {
   return Buffer.concat(parts);
 }
 
+/** @param {import('playwright-core').Page} page */
+async function verifyComplexPdfs(page) {
+  const fixtures = new URL('../../../test/dual-platform/fixtures/', import.meta.url);
+  await page.locator('.nav[data-view="import"]').click();
+  await page.locator('#clear-import-btn').click();
+  await page.locator('#import-mode').selectOption('normal');
+  await page.locator('#import-file').setInputFiles(fileURLToPath(new URL('two-page-cmap.pdf', fixtures)));
+  await page.waitForFunction(() => (
+    /** @type {HTMLTextAreaElement | null} */ (document.querySelector('#import-text'))?.value.includes('广州')
+  ));
+  const text = await page.locator('#import-text').inputValue();
+  assert.match(text.replace(/\s/g, ''), /【第1页】1\.中国的首都是哪里？A\.北京B\.上海答案：A【第2页】2\.哪个城市位于广东？A\.广州B\.北京答案：A/);
+  await page.locator('#parse-import-btn').click();
+  await page.waitForFunction(() => document.querySelectorAll('#import-preview tbody tr').length === 2);
+
+  await page.locator('#clear-import-btn').click();
+  await page.locator('#import-file').setInputFiles(fileURLToPath(new URL('scan-jpx.pdf', fixtures)));
+  await page.locator('#ocr-status').filter({ hasText: /^文字层提取失败：/ }).waitFor();
+  await page.locator('#ocr-language').selectOption('chi_sim+eng');
+  await page.locator('#ocr-start-btn').click();
+  await page.locator('#ocr-status').filter({ hasText: /OCR 完成|OCR 失败/ }).waitFor({ timeout: 120000 });
+  assert.match(await page.locator('#ocr-status').innerText(), /OCR 完成/);
+  assert.match((await page.locator('#ocr-result').inputValue()).replace(/\s/g, ''), /北京/);
+}
+
 /** @param {import('playwright-core').Page} page
  * @param {(page: import('playwright-core').Page) => Promise<void>} [verifyOcrOutput] */
 export async function documentSmoke(page, verifyOcrOutput) {
@@ -83,7 +108,7 @@ export async function documentSmoke(page, verifyOcrOutput) {
     await page.locator('#import-save-mode-v59').selectOption('new');
     await page.locator('#import-file').setInputFiles({ name: `阶段E.${extension}`, mimeType: 'application/octet-stream', buffer });
     if (extension === 'pdf') {
-      await page.locator('#ocr-status').filter({ hasText: '文字层提取失败' }).waitFor({ timeout: 120000 });
+      await page.locator('#ocr-status').filter({ hasText: /^文字层提取失败：/ }).waitFor({ timeout: 120000 });
       await page.locator('#ocr-language').selectOption('chi_sim+eng');
       await page.evaluate(() => {
         document.getElementById('ocr-start-btn')?.click();
@@ -163,5 +188,6 @@ export async function documentSmoke(page, verifyOcrOutput) {
       assert.match(bank.questions[0].question, /【DOCX公式OMML：\(1\)\/\(2\)】/);
     }
   }
-  return { importedAndReloaded: names, chineseScan: true, cancellationDuringRecognition: true, recognized, manualReviewSimulated: true, realDocumentPipeline: true };
+  await verifyComplexPdfs(page);
+  return { importedAndReloaded: names, chineseScan: true, cancellationDuringRecognition: true, recognized, manualReviewSimulated: true, realDocumentPipeline: true, chineseCMap: true, jpeg2000Scan: true };
 }

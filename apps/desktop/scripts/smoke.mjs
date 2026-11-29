@@ -64,9 +64,10 @@ const execute = promisify(execFile);
 /** @typedef {Window & {ShirohaDesktopHost?: {invoke(command:string,args?:Record<string,unknown>):Promise<unknown>}}} NativeTestWindow */
 /** @typedef {{getTextContent: () => Promise<{items: Array<{str?: string}>}>}} PdfPage */
 /** @typedef {{promise: Promise<void>, port: unknown, destroy: () => void}} PdfWorker */
-/** @typedef {{getPage: (page: number) => Promise<PdfPage>, destroy: () => Promise<void>}} PdfDocument */
+/** @typedef {{getPage: (page: number) => Promise<PdfPage>}} PdfDocument */
+/** @typedef {{promise: Promise<PdfDocument>, destroy: () => Promise<void>}} PdfLoadingTask */
 /** @typedef {{data: Uint8Array, worker: PdfWorker, cMapUrl: string, cMapPacked: boolean, standardFontDataUrl: string, wasmUrl: string}} PdfOptions */
-/** @typedef {{GlobalWorkerOptions: {workerSrc: string}, PDFWorker: new (options: {name: string}) => PdfWorker, getDocument: (options: PdfOptions) => {promise: Promise<PdfDocument>}}} PdfApi */
+/** @typedef {{GlobalWorkerOptions: {workerSrc: string}, PDFWorker: new (options: {name: string}) => PdfWorker, getDocument: (options: PdfOptions) => PdfLoadingTask}} PdfApi */
 
 /** @param {unknown} error */
 function errorText(error) {
@@ -971,14 +972,15 @@ async function pdfSmoke(page) {
       await worker.promise;
       if (!(worker.port instanceof window.Worker)) { throw new Error('PDF.js 降级为 fake worker，未证明模块 Worker 可用'); }
       const base = new URL('./libs/', location.href).href;
-      const document = await pdf.getDocument({ data: new Uint8Array(bytes), worker, cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/` }).promise;
+      const loadingTask = pdf.getDocument({ data: new Uint8Array(bytes), worker, cMapUrl: `${base}cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/` });
       try {
+        const document = await loadingTask.promise;
         const page = await document.getPage(1);
         const content = await page.getTextContent();
         const text = content.items.map((item) => item.str ?? '').join(' ');
         if (!text.includes('DESKTOP SMOKE')) { throw new Error('最小 PDF 文本提取失败'); }
         return { text, realWorker: true };
-      } finally { await document.destroy(); }
+      } finally { await loadingTask.destroy(); }
     } finally { worker.destroy(); }
   }, textPdf());
 }
