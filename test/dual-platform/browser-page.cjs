@@ -1122,6 +1122,34 @@ test('兼容移动导航选择器的间距在断点两侧保持一致', async (t
   }
 });
 
+for (const width of [532, 533, 720, 721]) {
+  test(`导入面板在 ${width}px 宽度下完整显示插画`, async (t) => {
+    const page = await pageFor(t, null);
+    await page.setViewportSize({ width, height: 860 });
+    await page.locator('body[data-storage-state="ready"]').waitFor();
+    await page.locator('.nav[data-view="import"]').click();
+    const artwork = page.locator('#import.active .import-art-main');
+    const layout = await artwork.evaluate(async (image) => {
+      await image.decode();
+      await image.ownerDocument.fonts.ready;
+      const panel = image.closest('.import-stage-panel');
+      const bounds = panel.getBoundingClientRect();
+      const style = globalThis.getComputedStyle(panel);
+      const picture = image.getBoundingClientRect();
+      return {
+        height: picture.height,
+        minHeight: style.minHeight,
+        topGap: picture.top - (bounds.top + parseFloat(style.borderTopWidth)),
+        bottomGap: bounds.bottom - parseFloat(style.borderBottomWidth) - picture.bottom,
+      };
+    });
+    assert.equal(layout.height, 132);
+    assert.ok(layout.topGap >= 8, `插画顶部距面板内缘 ${layout.topGap}px`);
+    assert.ok(layout.bottomGap >= 8, `插画底部距面板内缘 ${layout.bottomGap}px`);
+    assert.equal(layout.minHeight, width <= 720 ? '150px' : '188px');
+  });
+}
+
 test('AI 预览控制与题号范围在窄屏内完整显示', async (t) => {
   const page = await pageFor(t, JSON.stringify(webState()));
   await page.emulateMedia({ reducedMotion: 'reduce' });
