@@ -37,6 +37,23 @@ test('缺失正文或无法读取唯一外部正文时保留原错误', async ()
   await assert.rejects(api.extractDocxText({ arrayBuffer: () => chunk.arrayBuffer() }), /外部内容块/);
 });
 
+test('PDF Worker 从导入页解析本地资源，并保留 CDN 资源来源', () => {
+  const { context } = loadWeb();
+  context.document.baseURI = 'https://quiz.example/app/index.html';
+  const pdf = context.ShirohaPdf.create({});
+  const data = new Uint8Array();
+  for (const [assetBase, expected] of [
+    ['./libs/', 'https://quiz.example/app/libs/'],
+    ['https://cdn.example/pkg/', 'https://cdn.example/pkg/'],
+  ]) {
+    const options = pdf.pdfDocumentOptions(data, { assetBase });
+    assert.equal(options.cMapUrl, `${expected}cmaps/`);
+    assert.equal(options.standardFontDataUrl, `${expected}standard_fonts/`);
+    assert.equal(options.iccUrl, `${expected}iccs/`);
+    assert.equal(options.wasmUrl, `${expected}wasm/`);
+  }
+});
+
 test('PDF 文本按页面和坐标排序；文字层失败回退并释放文档', async () => {
   const { api, context } = loadWeb();
   let destroyed = 0;

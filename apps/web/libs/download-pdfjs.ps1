@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  PDF.js 5.7.284 完整离线包下载脚本
+  PDF.js 6.5.438 离线包下载脚本
 .DESCRIPTION
   从 npm 官方包下载 pdfjs-dist，并解包复制 Web 端 PDF 导入需要的完整运行资源：
   核心库、Worker、CMaps、标准字体、ICC 色彩配置、WASM 图片解码资源和沙箱文件。
@@ -11,7 +11,8 @@
 $ErrorActionPreference = "Stop"
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = "5.7.284"
+$version = "6.5.438"
+$expectedSha256 = "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa"
 $packageUrl = "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-$version.tgz"
 $tempDir = Join-Path $scriptDir ".pdfjs-dist-$version"
 $tarPath = Join-Path $tempDir "pdfjs-dist-$version.tgz"
@@ -47,9 +48,15 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 Write-Host "`n[下载 npm 包]" -ForegroundColor Yellow
 Invoke-WebRequest -Uri $packageUrl -OutFile $tarPath -UseBasicParsing -ErrorAction Stop
+if ((Get-FileHash -LiteralPath $tarPath -Algorithm SHA256).Hash -ne $expectedSha256) {
+    throw "PDF.js $version 压缩包 SHA-256 与已验收的离线资源清单不符。"
+}
 
 Write-Host "[解包]" -ForegroundColor Yellow
 tar -xf $tarPath -C $tempDir
+if ($LASTEXITCODE -ne 0) {
+    throw "PDF.js $version 解包失败（tar 退出码 $LASTEXITCODE）。"
+}
 
 Write-Host "[复制核心文件]" -ForegroundColor Yellow
 Copy-PdfJsPath -RelativePath "build/pdf.min.mjs" -DestinationName "pdf.min.mjs"

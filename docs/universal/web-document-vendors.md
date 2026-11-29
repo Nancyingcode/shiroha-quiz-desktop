@@ -1,32 +1,32 @@
 # PDF.js、Tesseract.js 与 MathJax 离线资源清单
 
-基线为 2026-11-29 的本地 `main`（`8542007787eb97492519ae69a4de222d2b0e49de`）。Web 从 `apps/web/libs/` 加载资源，Windows 桌面构建从同一处生成资源。下表记录下载物的 SHA-256，附件按仓库路径列出全部 **332 个第三方文件**的 SHA-256，包含许可证、字体、WASM 和模型。项目自己的三个下载脚本及两份使用说明不计入。[逐文件 SHA-256 清单](./web-document-vendors.sha256)
+本清单按同一仓库版本中的离线资源维护。Web 从 `apps/web/libs/` 加载资源，Windows 桌面构建从同一处生成资源。下表记录下载物的 SHA-256，附件按仓库路径列出全部 **334 个第三方文件**的 SHA-256，包含许可证、字体、WASM 和模型。项目自己的三个下载脚本及两份使用说明不计入。[逐文件 SHA-256 清单](./web-document-vendors.sha256)
 
 ## 版本、来源和下载物摘要
 
 | 组件与版本 | 下载来源 | SHA-256（压缩文件原始字节） | 对应仓库内容 |
 | --- | --- | --- | --- |
-| PDF.js 5.7.284 | [npm · pdfjs-dist-5.7.284.tgz](https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-5.7.284.tgz) | `f14db72530dec74fe666910e246242b9bb698df30f0e06622c4471b340a0413d` | 206 个。三个 `build/pdf*.min.mjs` 入口，以及 `cmaps/`、`standard_fonts/`、`iccs/`、`wasm/`、`image_decoders/` |
+| PDF.js 6.5.438 | [npm · pdfjs-dist-6.5.438.tgz](https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz) | `7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa` | 208 个。三个 `build/pdf*.min.mjs` 入口，以及 `cmaps/`、`standard_fonts/`、`iccs/`、`wasm/`、`image_decoders/` |
 | Tesseract.js 5.1.1 | [npm · tesseract.js-5.1.1.tgz](https://registry.npmjs.org/tesseract.js/-/tesseract.js-5.1.1.tgz) | `0d08b3722256aacfc652d03b68183a9ed3c997b54778842e7db73ff08a6ae81a` | `dist/tesseract.min.js` 与 `dist/worker.min.js` → `ocr/tesseract/` |
 | tesseract.js-core 5.1.1 | [npm · tesseract.js-core-5.1.1.tgz](https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-5.1.1.tgz) | `8c1c83c01ecbfcaeb62a5a2d1023ea98162cad082aa47b9c2c39c129847dba8a` | 16 个文件 → `ocr/core/`，含普通、LSTM、SIMD、SIMD-LSTM 变体 |
 | 简体中文模型（来源目录 4.0.0） | [Project Naptha · chi_sim.traineddata.gz](https://tessdata.projectnaptha.com/4.0.0/chi_sim.traineddata.gz) | `59388039851e4d1293d729c183fd8c1fa9bbbb959eed996e945024671e68c1d6` | `ocr/lang/chi_sim.traineddata.gz`，按仓库内 gzip 字节计算 |
 | 英文模型（来源目录 4.0.0） | [Project Naptha · eng.traineddata.gz](https://tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz) | `ed350f3752f81ee8f38769edc14d92d997dababe23b565c59879372cc46a2468` | `ocr/lang/eng.traineddata.gz`，按仓库内 gzip 字节计算 |
 | MathJax 3.2.2 | [jsDelivr · 固定版本 es5 目录](https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/)；[npm · 同版本对照包](https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz) | `1b9c0a1c44df864e915690558e72adb9cc5203360daefd385084ced3b6c64c09`（npm 对照包） | 下载脚本逐文件取 `es5/<相对路径>` → `mathjax/<相对路径>`。共 106 个，含入口、扩展、WOFF 字体与数学语音映射 |
 
-本次在临时目录取回四个固定版本的 npm 原包。按下载脚本的源路径对照，PDF.js 的 206 个、Tesseract.js 主包的 2 个、core 的 16 个，以及 MathJax 的 106 个文件均与包内成员逐字节一致。MathJax 脚本列出的 106 个路径与仓库也完全相符。[PDF.js 下载脚本](../../apps/web/libs/download-pdfjs.ps1) · [OCR 下载脚本](../../apps/web/libs/ocr/download-ocr.ps1) · [MathJax 下载脚本](../../apps/web/libs/download-mathjax.ps1)
+PDF.js 6.5.438 下载物已核对 npm 注册表 SHA-512 和上表 SHA-256。本次核对的 PDF.js 208 个文件均与原包逐字节一致。上次核对的 Tesseract.js 主包 2 个、core 16 个及 MathJax 106 个文件也与各自原包一致。MathJax 脚本列出的 106 个路径与仓库也完全相符。[PDF.js 下载脚本](../../apps/web/libs/download-pdfjs.ps1) · [OCR 下载脚本](../../apps/web/libs/ocr/download-ocr.ps1) · [MathJax 下载脚本](../../apps/web/libs/download-mathjax.ps1)
 
 两个模型的下载 URL 来自 OCR 下载脚本。本次访问模型站时，Windows 证书吊销检查服务不可达，另一次 HTTPS 请求超时。表中保留仓库 gzip 文件的实测摘要，两个远端文件的当前字节待复核。
 
-附件取 Git blob 原始字节，以免 Windows 检出文本时转换 CRLF 改变摘要。在仓库根目录使用 Git Bash 和 `sha256sum` 可复核附件中的每一项。
+附件取 Git blob 原始字节，以免 Windows 检出文本时转换 CRLF 改变摘要。提交后，在仓库根目录使用 Git Bash 和 `sha256sum` 可复核同一提交中清单与资源的对应关系。
 
 ```bash
 set -o pipefail
-ref=8542007787eb97492519ae69a4de222d2b0e49de
-while read -r expected file; do
+ref=HEAD  # 选择包含本清单的提交
+git show "$ref:docs/universal/web-document-vendors.sha256" | while read -r expected file; do
   file=${file%$'\r'}
   actual=$(git cat-file blob "$ref:$file" | sha256sum) || exit 1
   if [ "${actual%% *}" != "$expected" ]; then echo "摘要不符 $file"; exit 1; fi
-done < docs/universal/web-document-vendors.sha256
+done
 ```
 
 ## 现有回归与逐项升级验收
@@ -57,6 +57,8 @@ done < docs/universal/web-document-vendors.sha256
 2. 运行 `pnpm test`、`pnpm run typecheck`、`pnpm run lint` 和 `pnpm run build`。Edge 已安装时运行 `pnpm run test:documents`。Web 用例使用本地 HTTP 和新浏览器上下文，仅允许同源请求。
 3. 在 Windows 运行 `pnpm run build:test`，再运行 `pnpm run test:desktop`。后者使用带 `native-test` 的可执行文件和隔离的 WebView2 profile，核对远程请求、未捕获脚本错误和 CSP 违例均为零。记录运行时版本与实际断言结果。安装和覆盖升级仍按单独方案暂缓。[桌面运行说明](../../apps/desktop/README.md) · [安装验收记录](../superpowers/plans/2026-11-29-windows-install-upgrade-acceptance.md)
 
-## 本次基线验证
+## 验证记录
 
-三个定向 Node 测试文件共 10 项通过。Edge 离线文档回归通过，中文扫描样本识别到“北京”，识别中取消后可重试，六组文档导入后均能重载。桌面资源生成回归在正常本机临时目录权限下通过。以上使用现有组件版本，本次未运行 WebView2 冒烟及安装验收。
+5.7.284 基线的三个定向 Node 测试文件共 10 项通过。Edge 离线文档回归通过，中文扫描样本识别到“北京”，识别中取消后可重试，六组文档导入后均能重载。桌面资源生成回归在正常本机临时目录权限下通过。该次基线盘点未运行 WebView2 冒烟及安装验收。
+
+PDF.js 6.5.438 的包内容、双端同样本对比、缓存及未覆盖项见[本次升级记录](../superpowers/plans/2026-11-29-pdfjs-6-5-upgrade.md)。

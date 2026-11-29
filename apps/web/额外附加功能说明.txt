@@ -16,7 +16,7 @@ Shiroha Quiz Web 版默认使用 CDN 加载以下扩展资源。如果希望离�
   - WASM 图片解码（JBIG2 / OpenJPEG / QCMS）
   - 图片解码器
 
-下载：libs/download-pdfjs.ps1（约 5 MB）
+下载：libs/download-pdfjs.ps1
 
 注意：完整包增强的是文字层 PDF 识别稳定性与图片解码质量，不等于 OCR。
 
