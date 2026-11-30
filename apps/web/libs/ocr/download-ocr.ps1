@@ -1,72 +1,87 @@
 ﻿<#
 .SYNOPSIS
-  Shiroha Quiz Web OCR 离线扩展下载脚本
+  从 npm 官方包重建 Tesseract.js 7.0.0 离线引擎。
 .DESCRIPTION
-  下载 Tesseract.js 5.1.1、tesseract.js-core 5.1.1 和中英文语言包。
-  下载完成后，Web 版 OCR 会优先使用本地资源；本地资源缺失时仍可使用 CDN 兜底。
+  中英文模型由仓库随包分发。这里只校验现有模型，并在两个引擎包全部验证、解包后切换版本目录。
 #>
 
 $ErrorActionPreference = "Stop"
 
-$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$version = "5.1.1"
-$tempDir = Join-Path $scriptDir ".ocr-download"
-$tesseractDir = Join-Path $scriptDir "tesseract"
-$coreDir = Join-Path $scriptDir "core"
-$langDir = Join-Path $scriptDir "lang"
-
-function Download-File {
-    param(
-        [Parameter(Mandatory = $true)][string]$Url,
-        [Parameter(Mandatory = $true)][string]$OutFile
-    )
-    Write-Host "  $Url" -ForegroundColor Gray
-    Invoke-WebRequest -Uri $Url -OutFile $OutFile -UseBasicParsing -ErrorAction Stop
+$scriptDir = $PSScriptRoot
+$tesseractVersion = "7.0.0"
+$coreVersion = "7.0.0"
+$versionDir = Join-Path $scriptDir $tesseractVersion
+$modelHashes = @{
+    "chi_sim" = "59388039851e4d1293d729c183fd8c1fa9bbbb959eed996e945024671e68c1d6"
+    "eng" = "ed350f3752f81ee8f38769edc14d92d997dababe23b565c59879372cc46a2468"
 }
 
-function Reset-Dir {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    if (Test-Path $Path) {
-        Remove-Item -Path $Path -Recurse -Force
+function Expand-OcrPackage {
+    param([string]$Name, [string]$Version, [string]$ExpectedSha256, [string]$StagingDir)
+
+    $archive = Join-Path $StagingDir "$Name-$Version.tgz"
+    $extractDir = Join-Path $StagingDir $Name
+    $url = "https://registry.npmjs.org/$Name/-/$Name-$Version.tgz"
+    Write-Host "下载 $url"
+    Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $ExpectedSha256) {
+        throw "$Name $Version 压缩包 SHA-256 与已验收清单不符。"
     }
-    New-Item -ItemType Directory -Path $Path -Force | Out-Null
+
+    New-Item -ItemType Directory -Path $extractDir | Out-Null
+    tar.exe -xf $archive -C $extractDir
+    if ($LASTEXITCODE -ne 0) { throw "$Name 解包失败（tar 退出码 $LASTEXITCODE）。" }
+    return (Join-Path $extractDir "package")
 }
 
-Write-Host "Tesseract.js OCR 离线扩展下载" -ForegroundColor Cyan
-Write-Host "目标位置：$scriptDir" -ForegroundColor Gray
+foreach ($language in $modelHashes.Keys) {
+    $model = Join-Path $scriptDir "lang/$language.traineddata.gz"
+    if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash -ne $modelHashes[$language]) {
+        throw "$language 本地模型 SHA-256 与仓库清单不符，请恢复随包模型后重试。"
+    }
+}
 
-Reset-Dir $tempDir
-New-Item -ItemType Directory -Path $tesseractDir,$coreDir,$langDir -Force | Out-Null
+# 版本目录只含随包文件。拒绝链接，避免清理旧版本时触及目录外的内容。
+if (Test-Path -LiteralPath $versionDir) {
+    $installed = Get-Item -LiteralPath $versionDir -Force
+    if (-not $installed.PSIsContainer -or ($installed.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "版本目录不是普通目录：$versionDir"
+    }
+    foreach ($item in (Get-ChildItem -LiteralPath $versionDir -Force -Recurse)) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "版本目录中存在链接：$($item.FullName)" }
+    }
+}
 
-$tesseractTgz = Join-Path $tempDir "tesseract.js-$version.tgz"
-$coreTgz = Join-Path $tempDir "tesseract.js-core-$version.tgz"
+# 下载和替换可能跨多个命令；独立暂存目录防止下载失败或并行执行留下混合版本。
+$staging = New-Item -ItemType Directory -Path (Join-Path $scriptDir (".ocr-download-" + [guid]::NewGuid().ToString("N")))
+$replacement = Join-Path $staging.FullName "bundle"
+$backup = Join-Path $staging.FullName "previous"
 
-Write-Host "`n[下载 Tesseract.js 主包]" -ForegroundColor Yellow
-Download-File "https://registry.npmjs.org/tesseract.js/-/tesseract.js-$version.tgz" $tesseractTgz
+try {
+    $mainPackage = Expand-OcrPackage "tesseract.js" $tesseractVersion "9a93bf51c3387f945d10a24bf8b3a4bf2e45c7c7161b8242aafbaf9d3c4b606a" $staging.FullName
+    $corePackage = Expand-OcrPackage "tesseract.js-core" $coreVersion "ba584355515eaff877552022853c0e71f2cb70466e759d1d6940484929718ee0" $staging.FullName
+    $mainDir = New-Item -ItemType Directory -Path (Join-Path $replacement "tesseract") -Force
+    foreach ($name in "tesseract.min.js", "worker.min.js", "tesseract.min.js.LICENSE.txt", "worker.min.js.LICENSE.txt") {
+        Copy-Item -LiteralPath (Join-Path $mainPackage "dist/$name") -Destination $mainDir.FullName
+    }
+    Copy-Item -LiteralPath (Join-Path $mainPackage "LICENSE.md") -Destination $mainDir.FullName
+    Copy-Item -LiteralPath $corePackage -Destination (Join-Path $replacement "core") -Recurse
 
-Write-Host "[下载 Tesseract.js Core]" -ForegroundColor Yellow
-Download-File "https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-$version.tgz" $coreTgz
-
-$tesseractExtract = Join-Path $tempDir "tesseract-js"
-$coreExtract = Join-Path $tempDir "tesseract-core"
-New-Item -ItemType Directory -Path $tesseractExtract,$coreExtract -Force | Out-Null
-
-Write-Host "[解包]" -ForegroundColor Yellow
-tar -xf $tesseractTgz -C $tesseractExtract
-tar -xf $coreTgz -C $coreExtract
-
-Write-Host "[复制运行文件]" -ForegroundColor Yellow
-Copy-Item -Force -Path (Join-Path $tesseractExtract "package\dist\tesseract.min.js") -Destination $tesseractDir
-Copy-Item -Force -Path (Join-Path $tesseractExtract "package\dist\worker.min.js") -Destination $tesseractDir
-Copy-Item -Force -Path (Join-Path $coreExtract "package\*") -Destination $coreDir -Recurse
-
-Write-Host "[下载语言包]" -ForegroundColor Yellow
-Download-File "https://tessdata.projectnaptha.com/4.0.0/chi_sim.traineddata.gz" (Join-Path $langDir "chi_sim.traineddata.gz")
-Download-File "https://tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz" (Join-Path $langDir "eng.traineddata.gz")
-
-Remove-Item -Path $tempDir -Recurse -Force
-
-Write-Host ""
-Write-Host "完成：OCR 离线扩展已更新。" -ForegroundColor Green
-Write-Host "Web 版 OCR 会优先使用本地资源；OCR 结果仍需人工核对。" -ForegroundColor Gray
-
+    if (Test-Path -LiteralPath $versionDir) { [IO.Directory]::Move($versionDir, $backup) }
+    try {
+        [IO.Directory]::Move($replacement, $versionDir)
+    } catch {
+        if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $versionDir)) {
+            [IO.Directory]::Move($backup, $versionDir)
+        }
+        throw
+    }
+    Write-Host "已安装 Tesseract.js $tesseractVersion 与 core $coreVersion，两个随包模型校验通过。"
+} finally {
+    # 新目录未发布且回滚失败时保留备份，供恢复原有文件。
+    if ((Test-Path -LiteralPath $backup) -and (Test-Path -LiteralPath $replacement)) {
+        Write-Warning "保留安装前版本：$backup"
+    } elseif ($staging.Parent.FullName -eq $scriptDir -and $staging.Name -match '^\.ocr-download-[a-f0-9]{32}$') {
+        Remove-Item -LiteralPath $staging.FullName -Recurse -Force
+    }
+}

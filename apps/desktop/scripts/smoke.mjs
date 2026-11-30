@@ -987,13 +987,14 @@ async function pdfSmoke(page) {
 
 /** @param {Page} page */
 async function ocrSmoke(page) {
-  await page.addScriptTag({ url: new URL('./libs/ocr/tesseract/tesseract.min.js', page.url()).href });
-  return page.evaluate(async () => {
+  const engineBase = new URL('./libs/ocr/7.0.0/', page.url()).href;
+  await page.addScriptTag({ url: `${engineBase}tesseract/tesseract.min.js` });
+  return page.evaluate(async (base) => {
     const tesseract = (/** @type {TestWindow} */ (window)).Tesseract;
     if (!tesseract) { throw new Error('本地 Tesseract 未加载'); }
-    const base = new URL('./libs/ocr/', location.href).href;
+    const langPath = new URL('./libs/ocr/lang', location.href).href;
     // 禁用语言缓存，防止“缓存命中”掩盖安装包遗漏 eng 语言资源。
-    const worker = await tesseract.createWorker('eng', 1, { workerPath: `${base}tesseract/worker.min.js`, corePath: `${base}core`, langPath: `${base}lang`, workerBlobURL: true, cacheMethod: 'none' });
+    const worker = await tesseract.createWorker('eng', 1, { workerPath: `${base}tesseract/worker.min.js`, corePath: `${base}core`, langPath, workerBlobURL: true, cacheMethod: 'none' });
     try {
       const canvas = document.createElement('canvas');
       canvas.width = 600; canvas.height = 180;
@@ -1002,10 +1003,10 @@ async function ocrSmoke(page) {
       context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
       context.fillStyle = '#000'; context.font = '100px Arial'; context.fillText('TEST', 40, 125);
       const { data } = await worker.recognize(canvas);
-      if (!data.text.trim()) { throw new Error('OCR 未返回非空文本'); }
+      if (data.text.trim() !== 'TEST') { throw new Error('英文 OCR 样本未识别出 TEST'); }
       return { text: data.text.trim(), confidence: data.confidence };
     } finally { await worker.terminate(); }
-  });
+  }, engineBase);
 }
 
 /** @param {Page} page @param {string} bankName */

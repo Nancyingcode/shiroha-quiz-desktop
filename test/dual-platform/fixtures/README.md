@@ -64,6 +64,10 @@ node --test test/dual-platform/business.test.cjs test/dual-platform/format.test.
 
 在 `apps/desktop` 运行 `pnpm run test:documents` 可验证两个样本及本地 CMap、OpenJPEG 资源响应。WebView2 的 `pnpm run test:desktop` 复用相同样本与页面断言。
 
+## Tesseract.js 双语扫描样本
+
+[双页 JPEG 扫描 PDF](./ocr-mixed-two-page.pdf) 的两页分别印有“北京 TEST 123”和“上海 NEXT 456”，只包含像素。用同一文件依次选择英文、简体中文和中英双语，保存人工校正前的文本、页序与置信度，以便在不同引擎和缓存条件下比较。[7.0.0 对比记录](../../../docs/superpowers/plans/2026-11-30-tesseract-7-upgrade.md)
+
 ## 阶段 B 更新
 
 上表为阶段 A 的历史失败记录。阶段 B 已修复全部 5 项并移除对应 TODO，保留有效断言：启动与恢复保全扩展、未来交换版本拒绝、设置白名单、ZIP 导出快照克隆。完整备份与真实整包提交现在接入 A3 校验器。详见 [阶段 B 实施记录](../README.md)。

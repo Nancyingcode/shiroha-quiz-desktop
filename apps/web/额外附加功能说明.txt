@@ -42,12 +42,12 @@ Shiroha Quiz Web 版默认使用 CDN 加载以下扩展资源。如果希望离�
 触发条件：仅在文字层 PDF 提取失败或文字过少时显示 OCR 面板。
 
 完整离线包包含：
-  - Tesseract.js 5.1.1 入口（tesseract.min.js / worker.min.js）
+  - Tesseract.js 7.0.0 入口（tesseract.min.js / worker.min.js）
   - tesseract.js-core WASM 引擎
   - 简体中文语言包（chi_sim）
   - 英文语言包（eng）
 
-下载：libs/ocr/download-ocr.ps1（约 59 MB）
+下载：libs/ocr/download-ocr.ps1（仅更新引擎，保留现有中英文模型）
 
 注意事项：
   - OCR 是兜底方案，不会自动替代文字层 PDF 解析。
