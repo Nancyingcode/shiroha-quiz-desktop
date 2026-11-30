@@ -73,9 +73,15 @@ export async function hasPassedBaseline(options) {
       const jobs = await request(`${endpoint}/${run.id}/jobs?per_page=100`, init);
       if (!jobs.ok) { return false; }
       const result = /** @type {{ jobs?: WorkflowJob[] }} */ (await jobs.json());
-      const checked = (result.jobs ?? []).some((job) => job.name === 'checks' && job.conclusion === 'success'
-        && job.steps?.some((step) => ['Run npm run lint', 'CI lint'].includes(step.name)
-          && step.conclusion === 'success'));
+      const checked = (result.jobs ?? []).some((job) => {
+        // 旧 push 仍可能是 PR 的目标提交，相关运行记录过期后可移除其 job 和步骤名兼容。
+        const runsLint = job.name === 'web-checks' || job.name === 'checks';
+        if (!runsLint || job.conclusion !== 'success') { return false; }
+        return job.steps?.some((step) => {
+          const historicalLint = job.name === 'checks' && step.name === 'Run npm run lint';
+          return (step.name === 'CI lint' || historicalLint) && step.conclusion === 'success';
+        });
+      });
       if (checked) { return true; }
     }
   } catch {
