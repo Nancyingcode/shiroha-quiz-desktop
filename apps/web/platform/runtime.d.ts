@@ -122,6 +122,7 @@ export interface BrowserGlobals {
   ShirohaBrowser: { createStorage(storage: Pick<Storage,'getItem'|'setItem'|'removeItem'>, key:string): BrowserStorage; download(name:string, blob:Blob):void; files:BrowserFiles; preferences:BrowserPreferences; media:BrowserMedia; resourceJson(url:string):Promise<unknown> };
   ShirohaSaveQueue: { create(storage:BrowserStorage):SaveQueue };
   ShirohaPlatform: {
+    allowOcrCdn?:boolean;
     harness?:HarnessApi;
     storage: BrowserStorage;
     saves: SaveQueue;

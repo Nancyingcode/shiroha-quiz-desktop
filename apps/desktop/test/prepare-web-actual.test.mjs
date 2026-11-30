@@ -15,8 +15,9 @@ const injected = new Set([
 ]);
 const offline = [
   'libs/pdf.min.mjs', 'libs/pdf.worker.min.mjs', 'libs/wasm/openjpeg.wasm',
-  'libs/ocr/tesseract/tesseract.min.js', 'libs/ocr/tesseract/worker.min.js',
-  'libs/ocr/core/tesseract-core-simd-lstm.wasm.js', 'libs/ocr/core/tesseract-core-lstm.wasm.js',
+  'libs/ocr/7.0.0/tesseract/tesseract.min.js', 'libs/ocr/7.0.0/tesseract/worker.min.js',
+  'libs/ocr/7.0.0/core/tesseract-core-relaxedsimd-lstm.wasm.js',
+  'libs/ocr/7.0.0/core/tesseract-core-simd-lstm.wasm.js', 'libs/ocr/7.0.0/core/tesseract-core-lstm.wasm.js',
   'libs/ocr/lang/eng.traineddata.gz', 'libs/ocr/lang/chi_sim.traineddata.gz',
   'libs/mathjax/tex-mml-chtml.js', 'libs/mathjax/output/chtml/fonts/woff-v2/MathJax_Main-Regular.woff',
 ];
@@ -46,7 +47,7 @@ async function licensePaths(directory) {
   /** @type {string[]} */
   const found = [];
   for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
-    if (entry.isFile() && /^(?:licen[cs]e|copying|notice)(?:[._-]|$)/i.test(entry.name)) {
+    if (entry.isFile() && /(?:^|\.)(?:licen[cs]e|copying|notice)(?:[._-]|$)/i.test(entry.name)) {
       found.push(path.relative(web, path.join(entry.parentPath, entry.name)));
     }
   }

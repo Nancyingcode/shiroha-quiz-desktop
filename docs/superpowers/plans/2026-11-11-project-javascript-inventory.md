@@ -274,17 +274,17 @@
 | [apps/web/libs/mathjax/ui/lazy.js](../../../apps/web/libs/mathjax/ui/lazy.js) | MathJax 本地包/按需组件，复制校验；未逐文件执行。 |
 | [apps/web/libs/mathjax/ui/menu.js](../../../apps/web/libs/mathjax/ui/menu.js) | MathJax 本地包/按需组件，复制校验；未逐文件执行。 |
 | [apps/web/libs/mathjax/ui/safe.js](../../../apps/web/libs/mathjax/ui/safe.js) | MathJax 本地包/按需组件，复制校验；未逐文件执行。 |
-| [apps/web/libs/ocr/core/index.js](../../../apps/web/libs/ocr/core/index.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-lstm.js](../../../apps/web/libs/ocr/core/tesseract-core-lstm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-lstm.wasm.js](../../../apps/web/libs/ocr/core/tesseract-core-lstm.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-simd-lstm.js](../../../apps/web/libs/ocr/core/tesseract-core-simd-lstm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-simd-lstm.wasm.js](../../../apps/web/libs/ocr/core/tesseract-core-simd-lstm.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-simd.js](../../../apps/web/libs/ocr/core/tesseract-core-simd.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core-simd.wasm.js](../../../apps/web/libs/ocr/core/tesseract-core-simd.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core.js](../../../apps/web/libs/ocr/core/tesseract-core.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/core/tesseract-core.wasm.js](../../../apps/web/libs/ocr/core/tesseract-core.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/tesseract/tesseract.min.js](../../../apps/web/libs/ocr/tesseract/tesseract.min.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
-| [apps/web/libs/ocr/tesseract/worker.min.js](../../../apps/web/libs/ocr/tesseract/worker.min.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/index.js](../../../apps/web/libs/ocr/7.0.0/core/index.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-lstm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-lstm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-lstm.wasm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-lstm.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-simd-lstm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-simd-lstm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-simd-lstm.wasm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-simd-lstm.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-simd.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-simd.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core-simd.wasm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core-simd.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/core/tesseract-core.wasm.js](../../../apps/web/libs/ocr/7.0.0/core/tesseract-core.wasm.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/tesseract/tesseract.min.js](../../../apps/web/libs/ocr/7.0.0/tesseract/tesseract.min.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
+| [apps/web/libs/ocr/tesseract/worker.min.js](../../../apps/web/libs/ocr/7.0.0/tesseract/worker.min.js) | Tesseract 本地 worker/core，复制校验；具体模型与设备覆盖见离线验收。 |
 | [apps/web/libs/pdf.min.mjs](../../../apps/web/libs/pdf.min.mjs) | PDF.js 本地模块/解码辅助，复制校验；并非逐文件执行。 |
 | [apps/web/libs/pdf.sandbox.min.mjs](../../../apps/web/libs/pdf.sandbox.min.mjs) | PDF.js 本地模块/解码辅助，复制校验；并非逐文件执行。 |
 | [apps/web/libs/pdf.worker.min.mjs](../../../apps/web/libs/pdf.worker.min.mjs) | PDF.js 本地模块/解码辅助，复制校验；并非逐文件执行。 |

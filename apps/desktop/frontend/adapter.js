@@ -508,6 +508,7 @@
   };
   scope.ShirohaPlatform = {
     ...scope.ShirohaBrowser,
+    allowOcrCdn: false,
     storage,
     saves: scope.ShirohaSaveQueue.create(storage),
     download,

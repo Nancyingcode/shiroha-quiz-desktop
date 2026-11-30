@@ -260,6 +260,7 @@
   });
   const { extractPdfText } = pdfImport;
   const ocrSession = globalThis.ShirohaOcrImport.create({
+    allowCdn: ShirohaPlatform.allowOcrCdn,
     pdf: pdfImport,
     readBuffer: (file) => ShirohaPlatform.files.readBuffer(file),
 

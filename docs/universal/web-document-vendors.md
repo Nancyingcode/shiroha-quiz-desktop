@@ -1,21 +1,23 @@
 # PDF.js、Tesseract.js 与 MathJax 离线资源清单
 
-本清单按同一仓库版本中的离线资源维护。Web 从 `apps/web/libs/` 加载资源，Windows 桌面构建从同一处生成资源。下表记录下载物的 SHA-256，附件按仓库路径列出全部 **334 个第三方文件**的 SHA-256，包含许可证、字体、WASM 和模型。项目自己的三个下载脚本及两份使用说明不计入。[逐文件 SHA-256 清单](./web-document-vendors.sha256)
+本清单按同一仓库版本中的离线资源维护。Web 从 `apps/web/libs/` 加载资源，Windows 桌面构建从同一处生成资源。下表记录下载物的 SHA-256，附件按仓库路径列出全部 **343 个第三方文件**的 SHA-256，包含许可证、字体、WASM 和模型。项目自己的三个下载脚本及两份使用说明不计入。[逐文件 SHA-256 清单](./web-document-vendors.sha256)
 
 ## 版本、来源和下载物摘要
 
 | 组件与版本 | 下载来源 | SHA-256（压缩文件原始字节） | 对应仓库内容 |
 | --- | --- | --- | --- |
 | PDF.js 6.5.438 | [npm · pdfjs-dist-6.5.438.tgz](https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz) | `7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa` | 208 个。三个 `build/pdf*.min.mjs` 入口，以及 `cmaps/`、`standard_fonts/`、`iccs/`、`wasm/`、`image_decoders/` |
-| Tesseract.js 5.1.1 | [npm · tesseract.js-5.1.1.tgz](https://registry.npmjs.org/tesseract.js/-/tesseract.js-5.1.1.tgz) | `0d08b3722256aacfc652d03b68183a9ed3c997b54778842e7db73ff08a6ae81a` | `dist/tesseract.min.js` 与 `dist/worker.min.js` → `ocr/tesseract/` |
-| tesseract.js-core 5.1.1 | [npm · tesseract.js-core-5.1.1.tgz](https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-5.1.1.tgz) | `8c1c83c01ecbfcaeb62a5a2d1023ea98162cad082aa47b9c2c39c129847dba8a` | 16 个文件 → `ocr/core/`，含普通、LSTM、SIMD、SIMD-LSTM 变体 |
+| Tesseract.js 7.0.0 | [npm · tesseract.js-7.0.0.tgz](https://registry.npmjs.org/tesseract.js/-/tesseract.js-7.0.0.tgz) | `9a93bf51c3387f945d10a24bf8b3a4bf2e45c7c7161b8242aafbaf9d3c4b606a` | 5 个文件 → `ocr/7.0.0/tesseract/`，含主脚本、Worker、两份打包许可证声明和项目许可证 |
+| tesseract.js-core 7.0.0 | [npm · tesseract.js-core-7.0.0.tgz](https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-7.0.0.tgz) | `ba584355515eaff877552022853c0e71f2cb70466e759d1d6940484929718ee0` | 原包全部 22 个文件 → `ocr/7.0.0/core/`，含普通、SIMD、relaxed SIMD 三类构建各自的完整与 LSTM 变体 |
 | 简体中文模型（来源目录 4.0.0） | [Project Naptha · chi_sim.traineddata.gz](https://tessdata.projectnaptha.com/4.0.0/chi_sim.traineddata.gz) | `59388039851e4d1293d729c183fd8c1fa9bbbb959eed996e945024671e68c1d6` | `ocr/lang/chi_sim.traineddata.gz`，按仓库内 gzip 字节计算 |
 | 英文模型（来源目录 4.0.0） | [Project Naptha · eng.traineddata.gz](https://tessdata.projectnaptha.com/4.0.0/eng.traineddata.gz) | `ed350f3752f81ee8f38769edc14d92d997dababe23b565c59879372cc46a2468` | `ocr/lang/eng.traineddata.gz`，按仓库内 gzip 字节计算 |
 | MathJax 3.2.2 | [jsDelivr · 固定版本 es5 目录](https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/)；[npm · 同版本对照包](https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz) | `1b9c0a1c44df864e915690558e72adb9cc5203360daefd385084ced3b6c64c09`（npm 对照包） | 下载脚本逐文件取 `es5/<相对路径>` → `mathjax/<相对路径>`。共 106 个，含入口、扩展、WOFF 字体与数学语音映射 |
 
-PDF.js 6.5.438 下载物已核对 npm 注册表 SHA-512 和上表 SHA-256。本次核对的 PDF.js 208 个文件均与原包逐字节一致。上次核对的 Tesseract.js 主包 2 个、core 16 个及 MathJax 106 个文件也与各自原包一致。MathJax 脚本列出的 106 个路径与仓库也完全相符。[PDF.js 下载脚本](../../apps/web/libs/download-pdfjs.ps1) · [OCR 下载脚本](../../apps/web/libs/ocr/download-ocr.ps1) · [MathJax 下载脚本](../../apps/web/libs/download-mathjax.ps1)
+PDF.js 6.5.438 下载物已核对 npm 注册表 SHA-512 和上表 SHA-256，208 个文件均与原包逐字节一致。MathJax 的 106 个文件也与原包一致，下载脚本列出的路径与仓库完全相符。[PDF.js 下载脚本](../../apps/web/libs/download-pdfjs.ps1) · [MathJax 下载脚本](../../apps/web/libs/download-mathjax.ps1)
 
-两个模型的下载 URL 来自 OCR 下载脚本。本次访问模型站时，Windows 证书吊销检查服务不可达，另一次 HTTPS 请求超时。表中保留仓库 gzip 文件的实测摘要，两个远端文件的当前字节待复核。
+Tesseract.js 7.0.0 主包（616,435 字节）和 core（16,935,308 字节）均已与 npm 注册表的 SHA-512 核对，再按下载物原始字节计算上表 SHA-256。仓库内的 5 个主包文件和 22 个 core 文件均与对应原包逐字节一致。[主包元数据](https://registry.npmjs.org/tesseract.js/7.0.0) · [core 元数据](https://registry.npmjs.org/tesseract.js-core/7.0.0) · [OCR 下载脚本](../../apps/web/libs/ocr/download-ocr.ps1)
+
+模型 URL 沿用 5.1.1 清单记录的来源。7.0.0 下载脚本仅校验仓库内既有 gzip 文件的 SHA-256。中文和英文模型的本地摘要与基线一致，**两个模型的远端摘要均待复核**。
 
 附件取 Git blob 原始字节，以免 Windows 检出文本时转换 CRLF 改变摘要。提交后，在仓库根目录使用 Git Bash 和 `sha256sum` 可复核同一提交中清单与资源的对应关系。
 
@@ -43,7 +45,7 @@ done
 
 - **先核对资源。** 主脚本、Worker 与兼容的 core 作为一组；分别记录两个语言包的版本目录与摘要。确认本地及 Web 备用地址、`createWorker` 参数、模型加载与取消接口，比较整个 core 目录，避免旧 WASM 变体残留。[OCR 加载入口](../../apps/web/ocr-import.js)
 - **已有回归。** 运行 `node --test ../../test/dual-platform/document-lifecycle.test.cjs`，检查识别失败、取消后重试、换源后迟到的结果及超大页面分配限制。`pnpm run test:documents` 会在阻断外网的 Edge 中识别真实中文扫描 PDF，使用 `chi_sim+eng`，检查原始结果含“北京”，在识别中取消并重试，再模拟人工校正、导入并核对重载后的答案。Web 用例还校验 OCR 输出的 DOCX 与回填。桌面 `ocrSmoke` 禁用英文模型缓存并断言结果非空，`documentSmoke` 另跑中文扫描导入。[生命周期测试](../../test/dual-platform/document-lifecycle.test.cjs) · [Web 页面测试](../../test/dual-platform/document-page.cjs) · [双端扫描样本](../../apps/desktop/scripts/document-smoke.mjs)
-- **升级时补验。** 用新 profile 分别跑英文和中英混排多页扫描题。保存人工校正前的识别文本，对照旧版检查题号、选项、数字与换页顺序；确认加载本地 Worker、core、语言包，取消后能再次识别。在可用环境分别走 SIMD 和普通 core，记录实际加载的变体。当前自动化只验证部分关键词和校正后的答案，无法衡量整页准确率。
+- **升级时补验。** 在断外网的 Web 和 WebView2 中，分别用新 profile 和运行过旧版的同源 profile 识别同一批英文、中文及中英混排样本。冷缓存检查本地 Worker、core 和模型请求，旧缓存升级核对实际引擎版本和模型缓存命中。分别在识别中取消并重试，对照人工校正前的文本核对题号、选项、数字与页序。记录普通、SIMD 和 relaxed SIMD 三类 core 实际命中的变体以及未覆盖的路径。
 
 ### 3. MathJax
 
@@ -62,3 +64,5 @@ done
 5.7.284 基线的三个定向 Node 测试文件共 10 项通过。Edge 离线文档回归通过，中文扫描样本识别到“北京”，识别中取消后可重试，六组文档导入后均能重载。桌面资源生成回归在正常本机临时目录权限下通过。该次基线盘点未运行 WebView2 冒烟及安装验收。
 
 PDF.js 6.5.438 的包内容、双端同样本对比、缓存及未覆盖项见[本次升级记录](../superpowers/plans/2026-11-29-pdfjs-6-5-upgrade.md)。
+
+Tesseract.js 7.0.0 的同样本对比、Web 与 WebView2 离线 OCR、取消重试和缓存升级验收见 [Tesseract.js 7.0.0 升级记录](../superpowers/plans/2026-11-30-tesseract-7-upgrade.md)。

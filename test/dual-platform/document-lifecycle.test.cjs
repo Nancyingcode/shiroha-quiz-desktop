@@ -37,7 +37,12 @@ for (const fail of [false, true]) {
   });
 }
 
-function ocrFixture({ recognize, viewport = { width: 1000, height: 1000 } }) {
+function ocrFixture({
+  recognize,
+  beforeReady,
+  allowCdn,
+  viewport = { width: 1000, height: 1000 },
+}) {
   const stats = { destroyed: 0, terminated: 0, cleaned: 0, canvases: [] };
   const elements = Object.fromEntries([
     'ocr-panel', 'ocr-result', 'ocr-status', 'ocr-cancel-btn', 'ocr-start-btn',
@@ -79,16 +84,19 @@ function ocrFixture({ recognize, viewport = { width: 1000, height: 1000 } }) {
   const context = vm.createContext({ document, Uint8Array });
   context.window = context;
   context.Tesseract = {
-    createWorker: async () => ({
-      recognize,
-      terminate: async () => {
-        stats.terminated += 1;
-      },
-    }),
+    createWorker: async (_lang, _mode, options) => {
+      await beforeReady?.(options);
+      return {
+        recognize,
+        terminate: async () => {
+          stats.terminated += 1;
+        },
+      };
+    },
   };
   runWebScripts(context, ['ui/i18n-messages.js', 'ui/i18n.js', 'ocr-import.js']);
   const session = context.ShirohaOcrImport.create({
-    pdf, readBuffer: async () => new ArrayBuffer(0), toast() {}, warnDev() {},
+    pdf, readBuffer: async () => new ArrayBuffer(0), toast() {}, warnDev() {}, allowCdn,
   });
   session.setOcrImportSource({ name: '自建.pdf' });
   return { session, elements, stats };
@@ -105,6 +113,58 @@ test('failed OCR releases canvas, worker and PDF without losing the failure stat
   assert.equal(stats.destroyed, 1); assert.equal(stats.terminated, 1); assert.equal(stats.cleaned, 1);
   assert.match(elements['ocr-status'].textContent, /broken recognition/);
   assert.equal(session.isRunning(), false);
+});
+
+test('本地模型初始化仅通知 errorHandler 时显示错误，修复后可重试', async () => {
+  let attempts = 0;
+  const { session, elements } = ocrFixture({
+    allowCdn: false,
+    async beforeReady(options) {
+      assert.equal(options.langPath, './libs/ocr/lang');
+      attempts += 1;
+      if (attempts === 1) {
+        options.errorHandler('failed to load eng.traineddata');
+        await new Promise(() => {});
+      }
+    },
+    recognize: async () => ({ data: { text: 'retry result' } }),
+  });
+  await session.startPdfOcrImport();
+  assert.match(elements['ocr-status'].textContent, /failed to load eng.traineddata/);
+  assert.equal(session.isRunning(), false);
+  assert.equal(attempts, 1);
+  await session.startPdfOcrImport();
+  assert.match(session.currentOcrText(), /retry result/);
+});
+
+test('取消加载中的 OCR 后可立即重试，迟到的旧 Worker 会释放', async () => {
+  const started = Promise.withResolvers();
+  const firstLoad = Promise.withResolvers();
+  let attempts = 0;
+  const { session, elements, stats } = ocrFixture({
+    async beforeReady() {
+      started.resolve();
+      attempts += 1;
+      if (attempts === 1) { await firstLoad.promise; }
+    },
+    recognize: async () => ({ data: { text: 'retry result' } }),
+  });
+  const old = session.startPdfOcrImport();
+  await started.promise;
+  elements['ocr-cancel-btn'].onclick();
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  assert.equal(session.isRunning(), false);
+  await session.startPdfOcrImport();
+  firstLoad.resolve();
+  await old;
+  await new Promise((resolve) => {
+    setImmediate(resolve);
+  });
+  assert.match(session.currentOcrText(), /retry result/);
+  assert.equal(stats.terminated, 2);
+  assert.equal(stats.canvases.length, 1);
 });
 
 test('cancelling pending recognition releases resources and permits retry without late results', async () => {

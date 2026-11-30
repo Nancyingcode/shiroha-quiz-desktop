@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const i18n = globalThis.ShirohaI18n;
+  const engineVersion = '7.0.0';
 
   // 为当前导入页面绑定 PDF 读取、状态提示和工作器日志。
   function create({
@@ -9,9 +10,13 @@
     readBuffer,
     toast,
     warnDev,
+    allowCdn = true,
   }) {
     const { loadLocalPdfJs, pdfDocumentOptions } = pdf;
     const $ = (selector) => document.querySelector(selector);
+
+    // 同一页面复用各来源实际加载的 API，加载失败后允许下次重试。
+    const scripts = new Map();
 
     // 本页面持有当前 OCR 文件及草稿；重选、清空时取消旧轮次并替换状态。
     let ocrImportState = { file: null, text: '', pages: [], running: false };
@@ -75,43 +80,51 @@
     }
 
     // 页面共用同一次脚本加载，避免多个 OCR 请求各自装配脚本。
-    async function loadScriptOnce(src, key) {
-      const marker = `__script_${key}`;
-      if (window[marker]) { return window[marker]; }
+    async function loadScriptOnce(src) {
+      if (scripts.has(src)) { return scripts.get(src); }
 
-      window[marker] = new Promise(
+      const loading = new Promise(
         // 脚本错误传给来源选择流程，由调用方按既有顺序尝试可用资源。
         (resolve, reject) => {
           const s = document.createElement('script');
           s.src = src;
           s.async = true;
-          s.onload = () => resolve(true);
+          s.onload = () => resolve(window.Tesseract);
 
           s.onerror = () => reject(new Error(`脚本加载失败：${src}`));
 
           document.head.appendChild(s);
         },
       );
-      return window[marker];
+      scripts.set(src, loading);
+      try { return await loading; } catch (error) { scripts.delete(src);throw error; }
     }
 
     // 优先尝试本地 OCR 资源，失败后沿用已配置的兼容来源。
-    async function createOcrWorker(lang, logger) {
+    async function createOcrWorker(lang, logger, cancelled) {
+      const local = `./libs/ocr/${engineVersion}`;
+      const cdn = `https://cdn.jsdelivr.net/npm/tesseract.js@${engineVersion}/dist`;
       const candidates = [
-        { name: '本地 Tesseract.js', script: './libs/ocr/tesseract/tesseract.min.js', workerPath: './libs/ocr/tesseract/worker.min.js', corePath: './libs/ocr/core', langPath: './libs/ocr/lang' },
-        { name: 'CDN Tesseract.js/jsDelivr', script: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js', workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js', corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1', langPath: 'https://tessdata.projectnaptha.com/4.0.0' },
+        { name: '本地 Tesseract.js', script: `${local}/tesseract/tesseract.min.js`, workerPath: `${local}/tesseract/worker.min.js`, corePath: `${local}/core`, langPath: './libs/ocr/lang' },
       ];
+      if (allowCdn) {
+        candidates.push({ name: 'CDN Tesseract.js/jsDelivr', script: `${cdn}/tesseract.min.js`, workerPath: `${cdn}/worker.min.js`, corePath: `https://cdn.jsdelivr.net/npm/tesseract.js-core@${engineVersion}`, langPath: 'https://tessdata.projectnaptha.com/4.0.0' });
+      }
+
       let lastErr = null;
       for (const c of candidates) {
+        if (cancelled()) { return null; }
+
         try {
-          if (!window.Tesseract || c.name.startsWith('本地')) {
-            // 将来源名称中的非单词字符收拢为下划线，沿用脚本缓存键。
-            await loadScriptOnce(c.script, c.name.replace(/\W+/g, '_'));
-          }
+          const api = await loadScriptOnce(c.script);
+          if (cancelled()) { return null; }
 
-          if (!window.Tesseract || typeof window.Tesseract.createWorker !== 'function') { throw new Error('Tesseract.js 未初始化'); }
+          if (typeof api?.createWorker !== 'function') { throw new Error('Tesseract.js 未初始化'); }
 
-          const worker = await window.Tesseract.createWorker(lang, 1, { workerPath: c.workerPath, corePath: c.corePath, langPath: c.langPath, logger });
+          // 7.0.0 的模型初始化失败可能只通知 errorHandler；保留可重试的失败终态。
+          const worker = await new Promise((resolve, reject) => {
+            api.createWorker(lang, 1, { workerPath: c.workerPath, corePath: c.corePath, langPath: c.langPath, logger, errorHandler: reject }).then(resolve, reject);
+          });
           return { worker, mode: c.name };
         } catch (err) {
           lastErr = err;
@@ -135,19 +148,16 @@
 
       if (ocrImportState.running) { return; }
 
-      const run = ocrImportState;
-      run.cancelled = false;
-      ocrImportState.running = true;
-      ocrImportState.text = '';
-      ocrImportState.pages = [];
+      const run = { file, text: '', pages: [], running: true, cancelled: false };
+      ocrImportState = run;
       setOcrButtonsEnabled(false);
       const resultEl = $('#ocr-result');if (resultEl) { resultEl.value = ''; }
 
-      let worker = null;let loadingTask = null;let canvas = null;
+      let worker = null;let workerMode = '';let loadingTask = null;let canvas = null;
       // 每轮 OCR 归属于选择的文件；取消或换源后，迟到结果不能写入新的导入状态。
       const cancelled = () => run.cancelled || run !== ocrImportState;
 
-      // Tesseract 5.1.1 终止 Worker 不会结束识别 Promise；独立信号保证取消后仍能收尾，升级后若库支持中止可移除。
+      // Tesseract 7.0.0 的 terminate 不会结束挂起的识别 Promise；库提供可中止任务后可移除独立信号。
       let signalCancellation;
       const cancellation = new Promise((resolve) => {
         signalCancellation = resolve;
@@ -177,15 +187,21 @@
         loadingTask = loaded.lib.getDocument(pdfDocumentOptions(data, loaded));
         const pdf = await loadingTask.promise;
         const maxPages = Math.min(pdf.numPages, pageLimit);
-        const created = await createOcrWorker(lang, (m) => {
+        const ready = createOcrWorker(lang, (m) => {
           if (!cancelled() && m && m.status) { setOcrStatus(`OCR ${m.status}${Number.isFinite(m.progress) ? ` ${Math.round(m.progress * 100)}%` : ''}`, 'warn'); }
+        }, cancelled).then(async (created) => {
+          // 初始化期间无法取得 Worker 句柄；取消后由原轮次释放迟到的句柄。
+          if (cancelled()) { await created?.worker.terminate();return; }
+
+          worker = created.worker;
+          workerMode = created.mode;
         });
-        worker = created.worker;
+        await Promise.race([ready, cancellation]);
         if (cancelled()) { return; }
 
         const pages = [];
         for (let pageNo = 1;pageNo <= maxPages;pageNo += 1) {
-          setOcrStatus(i18n.text('ocr.pageProgress', { page: pageNo, total: maxPages, mode: created.mode }), 'warn');
+          setOcrStatus(i18n.text('ocr.pageProgress', { page: pageNo, total: maxPages, mode: workerMode }), 'warn');
           canvas = await renderPdfPageToCanvas(pdf, pageNo, 2);
           if (cancelled()) { return; }
 
@@ -209,9 +225,9 @@
         if (cancelled()) { return; }
 
         // 识别失败详情可能来自扩展组件，按原有字符串格式显示。
-        setOcrStatus(i18n.text('ocr.failedDetail', { detail: String(err.message) }), 'danger');
+        setOcrStatus(i18n.text('ocr.failedDetail', { detail: String(err?.message || err) }), 'danger');
         // 识别失败详情可能来自扩展组件，按原有字符串格式显示。
-        toast(i18n.text('ocr.failedDetail', { detail: String(err.message) }), 'danger', i18n.text('ocr.failed'));
+        toast(i18n.text('ocr.failedDetail', { detail: String(err?.message || err) }), 'danger', i18n.text('ocr.failed'));
       } finally {
         if (canvas) { canvas.width = 1;canvas.height = 1; }
 

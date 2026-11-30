@@ -48,8 +48,9 @@ export const requiredAssets = [
   'libs/pdf.min.mjs', 'libs/pdf.worker.min.mjs',
   'libs/wasm/openjpeg.wasm', 'libs/standard_fonts/LiberationSans-Regular.ttf',
   'libs/cmaps/Adobe-GB1-UCS2.bcmap', 'libs/iccs/CGATS001Compat-v2-micro.icc',
-  'libs/ocr/tesseract/tesseract.min.js', 'libs/ocr/tesseract/worker.min.js',
-  'libs/ocr/core/tesseract-core-simd-lstm.wasm.js', 'libs/ocr/core/tesseract-core-lstm.wasm.js',
+  'libs/ocr/7.0.0/tesseract/tesseract.min.js', 'libs/ocr/7.0.0/tesseract/worker.min.js',
+  'libs/ocr/7.0.0/core/tesseract-core-relaxedsimd-lstm.wasm.js',
+  'libs/ocr/7.0.0/core/tesseract-core-simd-lstm.wasm.js', 'libs/ocr/7.0.0/core/tesseract-core-lstm.wasm.js',
   'libs/ocr/lang/eng.traineddata.gz', 'libs/ocr/lang/chi_sim.traineddata.gz',
   'libs/mathjax/tex-mml-chtml.js', 'libs/mathjax/output/chtml/fonts/woff-v2/MathJax_Main-Regular.woff',
 ];

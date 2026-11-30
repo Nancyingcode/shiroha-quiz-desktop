@@ -4,7 +4,7 @@
 
   download-pdfjs.ps1     → 下载 PDF.js 6.5.438 完整包（含 CMaps + 字体 + ICC + WASM 图片解码资源）
   download-mathjax.ps1   → 下载 MathJax 3.2.2（约 24 MB）
-  ocr/download-ocr.ps1   → 下载 Tesseract.js 5.1.1 完整 OCR 引擎 + 中/英语言包（约 59 MB）
+  ocr/download-ocr.ps1   → 下载 Tesseract.js 和 core 7.0.0；中英文模型沿用 libs/ocr/lang/
 
 不运行脚本也可正常使用——CDN 会自动兜底。
 
