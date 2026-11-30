@@ -7,6 +7,8 @@ const vm = require('node:vm');
 const { Linter } = require('../../apps/desktop/node_modules/eslint');
 
 const webRoot = path.resolve(__dirname, '../../apps/web');
+const webScriptBatch = new vm.Script('load()');
+const webScriptTimeoutMs = 5000;
 
 function memberName(node) {
   if (node?.type === 'Identifier') { return node.name; }
@@ -118,15 +120,35 @@ function loadWebSource() {
   return createWebSource(readFileSync(path.join(webRoot, 'app.js'), 'utf8'));
 }
 
-function runWebScripts(context, names) {
+function compileWebScripts(names) {
   const root = realpathSync(webRoot);
-  for (const name of names) {
+  const scripts = names.map((name) => {
     const target = realpathSync(path.resolve(root, name));
     const relative = path.relative(root, target);
     assert(relative && !relative.startsWith('..') && !path.isAbsolute(relative)
       && path.extname(target) === '.js', '测试脚本必须位于 apps/web 内。');
-    vm.runInContext(readFileSync(target, 'utf8'), context, { filename: target, timeout: 5000 });
-  }
+    return new vm.Script(readFileSync(target, 'utf8'), { filename: target });
+  });
+
+  return (context) => {
+    // 每次带超时的 VM 调用都会启动看门狗线程。外层统一计时，内层仍按文件顺序执行。
+    webScriptBatch.runInNewContext({
+      load() {
+        for (const script of scripts) {
+          script.runInContext(context);
+        }
+      },
+    }, { timeout: webScriptTimeoutMs });
+  };
 }
 
-module.exports = { createWebSource, loadWebSource, runWebScripts };
+function runWebScripts(context, names) {
+  compileWebScripts(names)(context);
+}
+
+module.exports = {
+  createWebSource,
+  loadWebSource,
+  runWebScripts,
+  compileWebScripts,
+};

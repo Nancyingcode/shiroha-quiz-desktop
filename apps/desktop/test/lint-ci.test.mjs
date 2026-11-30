@@ -239,15 +239,29 @@ test('a baseline requires the matching successful push job and its full lint ste
     token: 'fixture',
     apiUrl: 'https://example.invalid',
   };
-  const request = async (/** @type {string} */ url) => ({
-    ok: true,
-    json: async () => (url.includes('/jobs?')
-      ? {
-        jobs: [{ name: 'checks', conclusion: 'success', steps: [{ name: 'Run npm run lint', conclusion: 'success' }] }],
-      }
-      : { workflow_runs: [run] }),
+  const lintStep = { name: 'CI lint', conclusion: 'success' };
+  const webJob = { name: 'web-checks', conclusion: 'success', steps: [lintStep] };
+  const summary = { name: 'checks', conclusion: 'success', steps: [] };
+  const historicalStep = { ...lintStep, name: 'Run npm run lint' };
+  /** @param {typeof webJob[]} jobs */
+  const baseline = (jobs, workflow = run) => hasPassedBaseline({
+    ...options,
+    request: async (url) => ({
+      ok: true,
+      json: async () => (url.includes('/jobs?') ? { jobs } : { workflow_runs: [workflow] }),
+    }),
   });
-  assert.equal(await hasPassedBaseline({ ...options, request }), true);
+  assert.equal(await baseline([webJob, summary]), true);
+  assert.equal(await baseline([{ ...summary, steps: [lintStep] }]), true);
+  assert.equal(await baseline([{ ...summary, steps: [historicalStep] }]), true);
+  assert.equal(await baseline([summary]), false);
+  assert.equal(await baseline([{ ...webJob, name: 'native-checks' }, summary]), false);
+  assert.equal(await baseline([{ ...webJob, steps: [historicalStep] }, summary]), false);
+  assert.equal(await baseline([{ ...webJob, conclusion: 'failure' }, summary]), false);
+  for (const conclusion of ['failure', 'skipped']) {
+    assert.equal(await baseline([{ ...webJob, steps: [{ ...lintStep, conclusion }] }, summary]), false);
+  }
+  assert.equal(await baseline([webJob, summary], { ...run, conclusion: 'failure' }), false);
   assert.equal(
     await hasPassedBaseline({ ...options, request: async () => ({ ok: false, json: async () => ({}) }) }),
     false,
@@ -325,7 +339,8 @@ async function ciEntryFixture(t, change) {
     'globalThis.fetch = async (url) => ({',
     "  ok: process.env.MOCK_BASELINE === 'yes',",
     '  json: async () => url.includes(\'/jobs?\')',
-    "    ? { jobs: [{ name: 'checks', conclusion: 'success', steps: [{ name: 'CI lint', conclusion: 'success' }] }] }",
+    "    ? { jobs: [{ name: 'web-checks', conclusion: 'success',",
+    "        steps: [{ name: 'CI lint', conclusion: 'success' }] }] }",
     `    : { workflow_runs: [${JSON.stringify(run)}] },`,
     '});',
     'await import(pathToFileURL(process.argv[1]).href);',

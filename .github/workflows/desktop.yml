@@ -21,16 +21,20 @@ permissions:
   contents: read
   actions: read
 
+env:
+  HUSKY: '0'
+  DESKTOP_NODE_VERSION: '24.17.0'
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
-  checks:
+  web-checks:
     runs-on: windows-2025
-    env:
-      HUSKY: '0'
-      RELEASE_COMMIT: ${{ inputs.release_commit }}
     defaults:
       run:
         working-directory: apps/desktop
-        shell: pwsh
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,23 +47,9 @@ jobs:
           run_install: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24.17.0'
+          node-version: ${{ env.DESKTOP_NODE_VERSION }}
           cache: pnpm
           cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - name: Initialize release collection
-        if: inputs.collect_release == true
-        run: node scripts/release-artifacts.mjs init
-      - name: Install recorded Rust toolchain
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
-          rustup default 1.99.1
-      - name: Restore Rust dependency cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          shared-key: windows-2025-x64
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: pnpm install --frozen-lockfile
       - name: Check pull request commit messages
         if: github.event_name == 'pull_request'
@@ -111,6 +101,43 @@ jobs:
       - run: pnpm run test:web-platform
       - run: pnpm run test:documents
       - run: node --test ../../test/web-webdav/request.test.cjs
+
+  native-checks:
+    runs-on: windows-2025
+    env:
+      RELEASE_COMMIT: ${{ inputs.release_commit }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.DESKTOP_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Initialize release collection
+        if: inputs.collect_release == true
+        run: node scripts/release-artifacts.mjs init
+      - name: Install recorded Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+          rustup default 1.99.1
+      - name: Restore Rust dependency cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: windows-2025-x64
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
       - run: pnpm run prepare:web
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
@@ -142,7 +169,16 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+  checks:
+    needs: [web-checks, native-checks]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Windows jobs to pass
+        if: needs.web-checks.result != 'success' || needs.native-checks.result != 'success'
+        run: exit 1
       - name: GUI acceptance remains a separate release gate
         run: |
           '### 尚待交互式 Windows 验收' >> $env:GITHUB_STEP_SUMMARY
-          '本 job 仅验证构建和无界面测试。WebView2、中文离线 OCR、新装、升级与卸载保留必须按阶段 E 记录在隔离 Windows 环境验收；CI 通过不代表发行验收通过。' >> $env:GITHUB_STEP_SUMMARY
+          'Windows 作业已完成构建和自动化检查。WebView2、中文离线 OCR、新装、升级与卸载保留必须按阶段 E 记录在隔离 Windows 环境验收。' >> $env:GITHUB_STEP_SUMMARY

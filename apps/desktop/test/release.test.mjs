@@ -280,6 +280,20 @@ test('post-upload verification rejects public or incomplete releases without mod
   }
 });
 
+async function readChecksWorkflow() {
+  const file = new URL('../../../.github/workflows/desktop.yml', import.meta.url);
+  return (await readFile(file, 'utf8')).replace(/\r\n/g, '\n');
+}
+
+/** @param {string} workflow @param {string} name */
+function workflowJob(workflow, name) {
+  const jobs = workflow.split('\njobs:\n')[1];
+  assert.ok(jobs, 'Missing workflow jobs');
+  const job = jobs.split(/^ {2}(?=[\w-]+:$)/m).find((block) => block.startsWith(`${name}:\n`));
+  assert.ok(job, `Missing workflow job: ${name}`);
+  return job;
+}
+
 /** @param {string} checks */
 function assertReleaseCollectionOrder(checks) {
   const releaseUpload = checks.split(/^ {6}- /m).find((step) => /^ {8}uses: actions\/upload-artifact@/m.test(step)
@@ -306,20 +320,49 @@ function assertReleaseCollectionOrder(checks) {
   return releaseUpload;
 }
 
-test('workflow installs the manifest pnpm before cached frozen dependency installation', async () => {
-  const checks = (await readFile(new URL('../../../.github/workflows/desktop.yml', import.meta.url), 'utf8'))
-    .replace(/\r\n/g, '\n');
-  const pnpm = checks.indexOf('      - uses: pnpm/action-setup@v4\n');
-  const node = checks.indexOf('      - uses: actions/setup-node@v4\n');
-  const install = checks.indexOf('      - run: pnpm install --frozen-lockfile\n');
-  assert.ok(pnpm >= 0 && pnpm < node && node < install);
-  assert.match(checks, /package_json_file: apps\/desktop\/package\.json/);
-  assert.match(checks, /cache: pnpm/);
-  assert.match(checks, /cache-dependency-path: apps\/desktop\/pnpm-lock\.yaml/);
+test('parallel Windows jobs install frozen dependencies for the same revision', async () => {
+  const workflow = await readChecksWorkflow();
+  assert.match(workflow, /^ {2}DESKTOP_NODE_VERSION: '24\.17\.0'$/m);
+  for (const name of ['web-checks', 'native-checks']) {
+    const job = workflowJob(workflow, name);
+    assert.doesNotMatch(job, /^ {4}(?:needs|if):/m);
+    assert.match(job, /^ {4}runs-on: windows-2025$/m);
+    assert.match(job, /^ {10}ref: \$\{\{ inputs\.release_commit \|\| github\.sha \}\}$/m);
+    assert.match(job, /^ {10}persist-credentials: false$/m);
+    const pnpm = job.indexOf('      - uses: pnpm/action-setup@v4\n');
+    const node = job.indexOf('      - uses: actions/setup-node@v4\n');
+    const install = job.indexOf('      - run: pnpm install --frozen-lockfile\n');
+    assert.ok(pnpm >= 0 && pnpm < node && node < install);
+    assert.match(job, /package_json_file: apps\/desktop\/package\.json/);
+    assert.match(job, /node-version: \$\{\{ env\.DESKTOP_NODE_VERSION \}\}/);
+    assert.match(job, /cache: pnpm/);
+    assert.match(job, /cache-dependency-path: apps\/desktop\/pnpm-lock\.yaml/);
+  }
+});
+
+test('web checks retain PR history, lint, tests and browser regressions', async () => {
+  const web = workflowJob(await readChecksWorkflow(), 'web-checks');
+  assert.match(web, /^ {10}fetch-depth: 0$/m);
+  assert.match(web, /pnpm run commitlint --from/);
+  assert.match(web, /^ {6}- run: pnpm run typecheck$/m);
+  assert.match(web, /^ {6}- name: CI lint\n[\s\S]*?^ {8}run: pnpm run lint:ci$/m);
+  assert.match(web, /pnpm test 2>&1 \| Tee-Object/);
+  assert.match(web, /^ {6}- run: pnpm run test:web-platform$/m);
+  assert.match(web, /^ {6}- run: pnpm run test:documents$/m);
+  assert.match(web, /^ {6}- run: node --test \.\.\/\.\.\/test\/web-webdav\/request\.test\.cjs$/m);
+});
+
+test('the required checks job fails for every non-success upstream result', async () => {
+  const checks = workflowJob(await readChecksWorkflow(), 'checks');
+  assert.match(checks, /^ {4}needs: \[web-checks, native-checks\]$/m);
+  assert.match(checks, /^ {4}if: always\(\)$/m);
+  assert.match(checks, /^ {8}if: needs\.web-checks\.result != 'success' \|\| needs\.native-checks\.result != 'success'\n {8}run: exit 1$/m);
+  assert.doesNotMatch(checks, /continue-on-error/);
 });
 
 test('workflow preserves the online build before overwrite and gates writes behind checks', async () => {
-  const checks = (await readFile(new URL('../../../.github/workflows/desktop.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const workflow = await readChecksWorkflow();
+  const checks = workflowJob(workflow, 'native-checks');
   const release = await readFile(new URL('../../../.github/workflows/desktop-release.yml', import.meta.url), 'utf8');
   const releaseUpload = assertReleaseCollectionOrder(checks);
   const releaseBlock = `      - ${releaseUpload}`;
@@ -340,10 +383,10 @@ test('workflow preserves the online build before overwrite and gates writes behi
   assert.equal(assertReleaseCollectionOrder(withEarlierLogUpload), releaseUpload);
   const earlyReleaseUpload = withoutReleaseUpload.replace(buildStep, `${releaseBlock}${buildStep}`);
   assert.throws(() => assertReleaseCollectionOrder(earlyReleaseUpload), /Missing or misplaced build\/collection step/);
-  assert.match(checks, /collect_release:[\s\S]*?default: false/);
-  assert.match(checks, /^permissions:\s+contents: read\s+actions: read/m);
+  assert.match(workflow, /collect_release:[\s\S]*?default: false/);
+  assert.match(workflow, /^permissions:\s+contents: read\s+actions: read/m);
   assert.match(release, /^permissions:\s+contents: read\s+actions: read/m);
-  assert.doesNotMatch(checks, /contents: write|release-github\.mjs/);
+  assert.doesNotMatch(workflow, /contents: write|release-github\.mjs/);
   assert.match(release, /tags: \['desktop-v\*'\]/);
   assert.doesNotMatch(release, /pull_request|branches:|workflow_run|secrets: inherit/);
   assert.match(release, /checks:\s+needs: validate\s+uses: \.\/\.github\/workflows\/desktop\.yml/);
@@ -353,7 +396,7 @@ test('workflow preserves the online build before overwrite and gates writes behi
 });
 
 test('installer packaging reuses one x64 build and only changes bundle settings', async () => {
-  const checks = await readFile(new URL('../../../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const checks = await readChecksWorkflow();
   const { scripts } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal((checks.match(/- run: pnpm run build\b/g) ?? []).length, 1);
   assert.doesNotMatch(checks, /pnpm run build:(?:nsis|offline)/);
@@ -368,12 +411,29 @@ test('installer packaging reuses one x64 build and only changes bundle settings'
 });
 
 test('Rust dependency cache is restored after selecting the toolchain and shared with releases', async () => {
-  const checks = await readFile(new URL('../../../.github/workflows/desktop.yml', import.meta.url), 'utf8');
+  const checks = workflowJob(await readChecksWorkflow(), 'native-checks');
+  const toolchain = checks.indexOf('rustup default 1.99.1');
   const cache = checks.indexOf('uses: Swatinem/rust-cache@');
-  assert.ok(cache > checks.indexOf('rustup default 1.99.1'));
+  assert.ok(toolchain >= 0 && cache > toolchain);
   assert.ok(cache < checks.indexOf('cargo clippy'));
   assert.match(checks, /workspaces: apps\/desktop\/src-tauri -> target/);
   assert.match(checks, /shared-key: windows-2025-x64/);
   assert.match(checks, /save-if: \$\{\{ github\.ref == 'refs\/heads\/main' \}\}/);
   assert.doesNotMatch(checks, /cache-workspace-crates: ['"]?true|cache-on-failure: ['"]?true/);
+});
+
+test('native checks exercise default and native-test builds with prepared resources', async () => {
+  const checks = workflowJob(await readChecksWorkflow(), 'native-checks');
+  const prepare = checks.indexOf('      - run: pnpm run prepare:web\n');
+  const cargo = '--manifest-path src-tauri/Cargo.toml';
+  assert.ok(prepare >= 0);
+  for (const command of [
+    `cargo fmt ${cargo} --all -- --check`,
+    `cargo clippy ${cargo} --locked --all-targets -- -D warnings`,
+    `cargo clippy ${cargo} --locked --all-targets --features native-test -- -D warnings`,
+    `cargo test ${cargo} --locked`,
+    `cargo test ${cargo} --locked --features native-test`,
+  ]) {
+    assert.ok(checks.indexOf(`      - run: ${command}\n`) > prepare, `Missing native check: ${command}`);
+  }
 });
