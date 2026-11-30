@@ -94,6 +94,10 @@ test('collects each build before the shared NSIS output is overwritten and hashe
   assert.equal(assets.length, 5);
   assert.ok(assets.every((file) => !file.includes('native-test')));
   const notes = await readFile(path.join(f.output, 'release-notes.md'), 'utf8');
+  for (const name of Object.values(names)) {
+    const url = `https://github.com/${f.context.repository}/releases/download/${f.context.tag}/${name}`;
+    assert.ok(notes.includes(`| [${name}](${url}) |`), `Missing download link for ${name}`);
+  }
   assert.match(notes, /未签名/);
   assert.match(notes, /尚未|未完成/);
   assert.match(notes, /CodeBuddy/);

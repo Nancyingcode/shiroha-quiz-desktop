@@ -170,16 +170,19 @@ async function checksums(root, context) {
 function releaseNotes(context) {
   const names = binaryNames(context);
   const repositoryUrl = `https://github.com/${context.repository}`;
+  const downloadUrl = `${repositoryUrl}/releases/download/${context.tag}`;
   return `# Shiroha Quiz Windows ${context.version} 预览版
 
 标签：\`${context.tag}\`；提交：[\`${context.commit}\`](${repositoryUrl}/commit/${context.commit})。
 构建记录：[${context.runId} / ${context.runAttempt}](${repositoryUrl}/actions/runs/${context.runId}/attempts/${context.runAttempt})。
 
-| 附件 | 用途 |
+| 下载附件 | 用途 |
 | --- | --- |
-| \`${names.exe}\` | 独立 EXE，需要已有 WebView2；用户数据仍保存在应用数据目录，不是数据便携版 |
-| \`${names.nsis}\` | 普通安装包，缺少 WebView2 时联网准备运行时 |
-| \`${names.offline}\` | 离线安装包，包含 WebView2 安装程序 |
+| [${names.exe}](${downloadUrl}/${names.exe}) | 独立 EXE，需要已有 WebView2；用户数据仍保存在应用数据目录，不是数据便携版 |
+| [${names.nsis}](${downloadUrl}/${names.nsis}) | 普通安装包，缺少 WebView2 时联网准备运行时 |
+| [${names.offline}](${downloadUrl}/${names.offline}) | 离线安装包，包含 WebView2 安装程序 |
+
+草稿阶段请从页面下方的 **Assets** 下载附件。公开后可直接点击表中的文件名下载。
 
 安装包未签名。现有验证环境为 Windows 11 26200 x64、WebView2 155.0.4283.62；Windows 10、最低运行时版本及干净系统安装、覆盖升级、卸载保留等尚未完成验收。CI 成功不代表正式发行验收通过。
 
