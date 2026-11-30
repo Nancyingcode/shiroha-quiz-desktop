@@ -1,6 +1,6 @@
 'use strict';
 
-const { loadWebSource, runWebScripts } = require('./source-tools.cjs');
+const { compileWebScripts, loadWebSource } = require('./source-tools.cjs');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -8,6 +8,24 @@ const { webcrypto } = require('node:crypto');
 
 const sourcePath = path.resolve(__dirname, '../../apps/web/app.js');
 const source = loadWebSource();
+// 每个测试进程只编译固定的脚本，测试用例仍用新建的 VM 上下文和各自的数据执行。
+const loadPlatform = compileWebScripts(['platform/validation.js', 'platform/browser.js', 'platform/dialogs.js']);
+const loadCore = compileWebScripts([
+  'ui/i18n-messages.js', 'ui/i18n.js', 'training.js', 'quiz-core.js', 'ui/pagination.js', 'ui/shell.js',
+  'text-answers.js', 'questions/rich-content.js',
+]);
+const loadParser = compileWebScripts(['text-parser.js']);
+const loadPages = compileWebScripts([
+  'import/dual-answers.js', 'backup-core.js', 'zip.js', 'backup-archive.js', 'backup-data.js', 'backup/export.js',
+  'backup/restore.js', 'webdav-panel.js', 'docx-import.js', 'pdf-import.js', 'ocr-import.js', 'table-import.js',
+  'import-preview.js', 'ai-results.js', 'ai-import-sessions.js', 'ai-question-sessions.js', 'ai-settings.js',
+  'ai-transport.js', 'ai/settings-actions.js', 'ai-prompts.js', 'ai/analysis-save.js', 'question-view.js', 'bank-page.js',
+  'banks/metadata.js', 'banks/question-operations.js', 'banks/deletion.js', 'banks/built-in.js',
+  'study/saved-questions.js', 'saved-questions-page.js', 'training-review-page.js', 'bank-editor.js', 'study/scope.js',
+  'study-sessions.js', 'exam-page.js', 'practice-selection.js', 'study/dashboard.js', 'practice-page.js',
+  'ai-import-panel.js', 'ai-question-panels.js', 'question-editor.js', 'import/find-replace.js', 'import/commit.js',
+  'import/ocr-output.js', 'import/page.js',
+]);
 const exportedNames = [
   'short', 'shuffle',
   'parseSlashRegexV51: importFindReplace.parseSlashRegexV51',
@@ -116,20 +134,18 @@ function loadWeb({
   sandbox.window = sandbox;
   sandbox.addEventListener = () => {};
   const context = vm.createContext(sandbox);
-  runWebScripts(context, ['platform/validation.js', 'platform/browser.js', 'platform/dialogs.js']);
+  loadPlatform(context);
   context.ShirohaPlatform = { files: context.ShirohaBrowser.files, media: context.ShirohaBrowser.media };
-  runWebScripts(context, ['ui/i18n-messages.js', 'ui/i18n.js']);
-  runWebScripts(context, ['training.js', 'quiz-core.js', 'ui/pagination.js', 'ui/shell.js', 'text-answers.js', 'questions/rich-content.js']);
+  loadCore(context);
   if (parserSourceTransform) {
     const parserPath = path.join(path.dirname(sourcePath), 'text-parser.js');
     const parserSource = parserSourceTransform(readFileSync(parserPath, 'utf8'));
     vm.runInContext(parserSource, context, { filename: parserPath, timeout: 5000 });
   } else {
-    runWebScripts(context, ['text-parser.js']);
+    loadParser(context);
   }
-  runWebScripts(context, ['import/dual-answers.js', 'backup-core.js', 'zip.js', 'backup-archive.js', 'backup-data.js', 'backup/export.js', 'backup/restore.js', 'webdav-panel.js', 'docx-import.js', 'pdf-import.js', 'ocr-import.js', 'table-import.js', 'import-preview.js', 'ai-results.js', 'ai-import-sessions.js', 'ai-question-sessions.js', 'ai-settings.js', 'ai-transport.js', 'ai/settings-actions.js', 'ai-prompts.js', 'ai/analysis-save.js', 'question-view.js', 'bank-page.js', 'banks/metadata.js', 'banks/question-operations.js', 'banks/deletion.js', 'banks/built-in.js', 'study/saved-questions.js', 'saved-questions-page.js', 'training-review-page.js', 'bank-editor.js', 'study/scope.js', 'study-sessions.js', 'exam-page.js', 'practice-selection.js', 'study/dashboard.js', 'practice-page.js', 'ai-import-panel.js', 'ai-question-panels.js', 'question-editor.js', 'import/find-replace.js', 'import/commit.js']);
+  loadPages(context);
   // 在测试副本中取消页面启动；所有被测解析、评分、转换和 ZIP 代码仍来自真实业务源码。
-  runWebScripts(context, ['import/ocr-output.js', 'import/page.js']);
   const bridge = `\nObject.assign(state, migrateState(${JSON.stringify(state || null)} || blankState(), KEY));\nglobalThis.__test = {${exportedNames.join(',')}, snapshot: () => JSON.parse(JSON.stringify(state)), practiceSession, practiceSnapshot: () => JSON.parse(JSON.stringify(practiceSession.current)), importState: () => ({ report: importDraft.report, warnings: importDraft.warnings, diagnostics: importDraft.diagnostics })};\n`;
   vm.runInContext(source.replaceStartup(bridge), context, { filename: sourcePath, timeout: 5000 });
   return { api: context.__test, logs, context };
