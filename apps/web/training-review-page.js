@@ -2,6 +2,7 @@
 (() => {
   'use strict';
   const i18n = globalThis.ShirohaI18n;
+  const RECORD_PREVIEW_LIMIT = 8;
   // 通过应用提供的存储、导航和渲染能力连接历史记录、复盘和错题重练。
   function create({
     state,
@@ -189,16 +190,186 @@
       }
     }
 
-    // 优先按空位还原历史填空作答与答案，兼容旧记录的普通答案字段。
-    function renderRecordAnswerCellV58914(detail, kind) {
-      const groups = blankAnswersFromDetailV58914(detail);
+    // 早期记录可能只保存 userAnswer；多空题另外保留逐空作答顺序。
+    function recordUserAnswers(detail, groups) {
       if (groups.length) {
-        const users = blankUserAnswersFromDetailV58914(detail);
-        return kind === 'user' ? `<div class="multi-blank-record-v58914">${groups.map((_, i) => `<span><b>${i18n.html('record.blankLabel', { number: i + 1 })}</b>${esc(users[i] || '未答')}</span>`).join('')}</div>` : `<div class="multi-blank-record-v58914">${groups.map((accepted, i) => `<span><b>${i18n.html('record.blankLabel', { number: i + 1 })}</b>${esc(accepted.join(' / ') || '未提供')}</span>`).join('')}</div>`;
+        const saved = [detail.userBlankAnswers, detail.userAnswer, detail.chosen].some(Array.isArray);
+        return saved ? blankUserAnswersFromDetailV58914(detail) : null;
       }
 
-      const value = kind === 'user' ? ((detail.chosen || []).join('；') || '未答') : ((detail.answer || []).join('；') || '未提供');
-      return normalizeWebQuestionType(detail && detail.type) === 'short' ? `<div class="q-multiline-text">${renderQuestionContent(value)}</div>` : esc(value);
+      if (Array.isArray(detail.chosen)) {
+        return detail.chosen;
+      }
+
+      return Array.isArray(detail.userAnswer) ? detail.userAnswer : null;
+    }
+
+    // 优先按空位还原历史填空作答与答案，兼容旧记录的普通答案字段。
+    function renderRecordAnswer(values, groups, isUser, isShort) {
+      const fallback = i18n.html(isUser ? 'question.notAnswered' : 'question.notProvided');
+      if (isUser && values === null) {
+        return i18n.html('question.notRecorded');
+      }
+
+      if (groups.length) {
+        const blanks = groups.map((accepted, index) => {
+          const value = isUser ? values[index] : accepted.join(' / ');
+          const labelHtml = i18n.html('record.blankLabel', { number: index + 1 });
+          return `<span><b>${labelHtml}</b>${value ? esc(value) : fallback}</span>`;
+        });
+        return `<div class="multi-blank-record-v58914">${blanks.join('')}</div>`;
+      }
+
+      if (!hasAnswerValueV58914(values)) {
+        return fallback;
+      }
+
+      const answer = values.join('；');
+      return isShort ? `<div class="q-multiline-text">${renderQuestionContent(answer)}</div>` : esc(answer);
+    }
+
+    function matchesRecordDetail(detail, wrongOnly) {
+      return Boolean(detail) && (!wrongOnly || detail.correct === false);
+    }
+
+    // 单题练习可以跳题提交。只有快照的显式索引能确定本轮题号，缺引用的旧明细仍按原位置展示。
+    function recordDetailPreview(record, wrongOnly) {
+      const details = Array.isArray(record.details) ? record.details : [];
+      const preview = new Map();
+      const add = (index, roundNumber, ref) => {
+        const detail = details[index];
+        if (matchesRecordDetail(detail, wrongOnly) && !preview.has(index)) {
+          preview.set(index, { detail, index, roundNumber, ref });
+        }
+      };
+
+      if (record.review?.version === 1 && Array.isArray(record.review.items)) {
+        for (const [position, ref] of record.review.items.entries()) {
+          if (Number.isInteger(ref?.detailIndex)) {
+            add(ref.detailIndex, position + 1, ref);
+          }
+
+          if (preview.size === RECORD_PREVIEW_LIMIT) {
+            return [...preview.values()];
+          }
+        }
+      }
+
+      for (const index of details.keys()) {
+        add(index, null, null);
+        if (preview.size === RECORD_PREVIEW_LIMIT) {
+          break;
+        }
+      }
+
+      return [...preview.values()];
+    }
+
+    // 空白交卷可能已按错计入成绩；缺少作答字段的旧判定不能据此推断为未答。
+    function recordDetailStatus(detail, chosen) {
+      if (chosen !== null && !hasAnswerValueV58914(chosen)) {
+        const message = detail.correct === false ? 'record.scoredUnanswered' : 'question.notAnswered';
+        return { style: 'unanswered', message };
+      }
+
+      if (typeof detail.correct === 'boolean') {
+        return detail.correct ? { style: 'correct', message: 'practice.correct' } : { style: 'wrong', message: 'practice.incorrect' };
+      }
+
+      return { style: 'unrecorded', message: 'question.notRecorded' };
+    }
+
+    // 快览只使用保存时的题干与答案，图片占位沿用文本摘要的处理，完整媒体可在复盘中查看。
+    function renderRecordDetailRow(entry, showSource) {
+      const { detail, index, roundNumber } = entry;
+      const snapshot = detail.nativeQuestion || entry.ref?.question;
+      const archived = snapshot && !detail.nativeQuestion ? { ...detail, nativeQuestion: snapshot } : detail;
+      const groups = blankAnswersFromDetailV58914(archived);
+      const chosen = recordUserAnswers(archived, groups);
+      const answer = detail.answer || snapshot?.answer || [];
+      const isShort = normalizeWebQuestionType(detail.type || snapshot?.type) === 'short';
+      const status = recordDetailStatus(detail, chosen);
+      const number = roundNumber === null ? i18n.html('record.legacyQuestion', { number: index + 1 })
+        : i18n.html('record.roundQuestion', { number: roundNumber });
+      const bankName = entry.ref?.sourceBankName || detail.sourceBankName;
+      const source = showSource && bankName
+        ? `<small class="record-source-v8916">${i18n.html('record.sourceBank', { name: bankName })}</small>` : '';
+      const question = snapshot?.question || detail.question || '';
+      return `<li class="record-detail-row">
+        <div class="record-detail-meta"><span class="record-detail-number">${number}</span>
+          <span class="record-detail-status is-${status.style}">${i18n.html(status.message)}</span>${source}</div>
+        <div class="record-detail-question">${esc(short(question, Infinity))}</div>
+        <div class="record-detail-answers">
+          <div class="record-detail-answer"><span class="record-detail-label">${i18n.html('record.yourAnswer')}</span>
+            <div class="record-detail-value">${renderRecordAnswer(chosen, groups, true, isShort)}</div></div>
+          <div class="record-detail-answer"><span class="record-detail-label">${i18n.html(isShort ? 'question.referenceAnswer' : 'question.correctAnswer')}</span>
+            <div class="record-detail-value">${renderRecordAnswer(answer, groups, false, isShort)}</div></div>
+        </div></li>`;
+    }
+
+    // 只在展开时读取完整题干，防止长题库的隐藏明细占用首页和列表的渲染时间。
+    function renderRecordDetailBody(record, wrongOnly, truncated) {
+      const preview = recordDetailPreview(record, wrongOnly);
+      const rows = preview.map((entry) => renderRecordDetailRow(entry, record.scopeType === 'GROUP')).join('');
+      const message = wrongOnly ? 'record.noWrongDetails' : 'record.noSavedDetails';
+      const body = rows ? `<ol class="record-detail-list">${rows}</ol>` : `<p class="muted">${i18n.html(message)}</p>`;
+      const more = truncated ? `<div class="record-detail-footer">
+        <button type="button" class="ghost mini-btn" data-training-review="${esc(record.id)}"
+          data-review-from-details>${i18n.html('record.fullReview')}</button></div>` : '';
+      return body + more;
+    }
+
+    // 桌面展开前只有摘要，不能以空数组推断本条记录没有明细。
+    function renderRecordDetails(record, wrongOnly, open) {
+      const pending = ShirohaPlatform.storage.lazy && !open;
+      const details = Array.isArray(record.details) ? record.details : [];
+      const count = pending ? 0 : details.reduce((total, detail) => total + Number(matchesRecordDetail(detail, wrongOnly)), 0);
+      const truncated = count > RECORD_PREVIEW_LIMIT;
+      let summaryKey = wrongOnly ? 'record.detailsWrongCount' : 'record.detailsCount';
+      if (pending) {
+        summaryKey = 'record.details';
+      } else if (truncated) {
+        summaryKey = wrongOnly ? 'record.detailsWrongPreviewCount' : 'record.detailsPreviewCount';
+      }
+
+      const summary = i18n.html(summaryKey, { shown: RECORD_PREVIEW_LIMIT, count });
+      const body = open ? renderRecordDetailBody(record, wrongOnly, truncated) : '';
+      return `<details class="record-details" data-native-record="${esc(record.id)}" ${open ? 'open' : ''}
+        ${truncated ? 'data-preview-truncated' : ''}><summary class="record-detail-summary">${summary}</summary>
+        <div class="record-detail-body">${body}</div></details>`;
+    }
+
+    // 事件闭包捕获该卡对应的对象，保证重复或缺少 ID 的旧记录也只展开用户选择的那一条。
+    function bindBrowserRecordDetails(element, record, wrongOnly) {
+      const body = element.querySelector('.record-detail-body');
+      element.ontoggle = /* 收起时释放长题干；打开时仅更新正文，保留键盘焦点。 */ () => {
+        if (!element.open) {
+          body.replaceChildren();
+        } else if (!body.hasChildNodes()) {
+          body.innerHTML = renderRecordDetailBody(record, wrongOnly, element.hasAttribute('data-preview-truncated'));
+        }
+      };
+    }
+
+    // Web 筛选会重建当前页。只有唯一且仍可见的记录可安全继承原展开状态。
+    function browserOpenRecordIds(list) {
+      const ids = new Set([...list.querySelectorAll('[data-native-record][open]')].map((node) => node.dataset.nativeRecord));
+      if (!ids.size) {
+        return ids;
+      }
+
+      const seen = new Set();
+      for (const { id } of state.records) {
+        if (ids.has(id)) {
+          if (typeof id !== 'string' || !id.trim() || seen.has(id)) {
+            ids.delete(id);
+          }
+
+          seen.add(id);
+        }
+      }
+
+      return ids;
     }
 
     /* SHIROHA_WEB_V38_5_RECORD_WRONG_ONLY_FILTER_START
@@ -243,38 +414,20 @@
       }
 
       const emptyMessage = wrongOnly ? `<p class="muted">${i18n.html('record.noWrong')}</p>` : `<p class="muted">${i18n.html('record.empty')}</p>`;
-      list.innerHTML = rows.length ? rows.map(/* 生成每条训练记录的摘要和详情，分组训练保留跨库来源。 */ (r) => {
-        const showSource = r.scopeType === 'GROUP';
-        const allDetails = r.details || [];
-        const filteredDetails = wrongOnly ? allDetails.filter((d) => d && d.correct === false) : allDetails;
-        const detail = filteredDetails.slice(0, 8).map((d, i) => `<tr><td>${i + 1}</td><td>${esc(short(d.question, 42))}${showSource && d.sourceBankName ? `<small class="record-source-v8916">${i18n.html('record.sourceBank', { name: d.sourceBankName })}</small>` : ''}</td><td>${renderRecordAnswerCellV58914(d, 'user')}</td><td>${renderRecordAnswerCellV58914(d, 'answer')}</td><td>${i18n.html(d.correct ? 'practice.correct' : 'practice.incorrect')}</td></tr>`).join('');
-        let summary = i18n.html('record.historySummary', {
-          total: r.total,
-          answered: r.answered,
-          correct: r.correct,
-          wrong: r.wrong,
-          accuracy: i18n.percent(r.accuracy),
-        });
-        if (r.score != null) {
-          summary += i18n.html('record.historyScore', { score: r.score, total: r.totalScore });
-        }
+      const expanded = ShirohaPlatform.storage.lazy ? nativeOpenRecords : browserOpenRecordIds(list);
+      const focused = document.activeElement;
+      const focusedId = list.contains(focused) && focused.matches('.record-detail-summary')
+        ? focused.parentElement.dataset.nativeRecord : '';
+      list.innerHTML = rows.length ? rows.map(/* 生成每条训练记录的摘要和详情，分组训练保留跨库来源。 */ (r) => (
+        `<div class="record-item training-record">${recordHeader(r)}${renderRecordDetails(r, wrongOnly, expanded.has(r.id))}</div>`
+      )).join('') : emptyMessage;
 
-        if (r.score != null && r.passScore != null) {
-          const result = i18n.text(r.passed ? 'exam.passed' : 'exam.notPassed');
-          summary += i18n.html('record.historyPass', { score: r.passScore, result });
+      if (focusedId) {
+        const matches = [...list.querySelectorAll('[data-native-record]')].filter((node) => node.dataset.nativeRecord === focusedId);
+        if (matches.length === 1) {
+          matches[0].querySelector('summary').focus({ preventScroll: true });
         }
-
-        summary += i18n.html('record.historyDuration', { duration: r.duration });
-        const needsDetailLoad = ShirohaPlatform.storage.lazy && !nativeOpenRecords.has(r.id);
-        let detailSummary = i18n.html('record.detailsCount', { count: allDetails.length });
-        if (needsDetailLoad) {
-          detailSummary = i18n.html('record.details');
-        } else if (wrongOnly) {
-          detailSummary = i18n.html('record.detailsWrongCount', { count: filteredDetails.length });
-        }
-
-        return `<div class="record-item"><div class="training-history-row"><b>${esc(trainingTitle(r))}｜${esc(r.bankName)}｜${fmt(r.date)}</b><span>${trainingCompletion(r)}</span><span class="training-record-actions"><button type="button" class="ghost mini-btn" data-training-review="${esc(r.id)}">${i18n.html('practice.review')}</button><button type="button" class="ghost danger mini-btn" data-training-delete="${esc(r.id)}" ${i18n.attribute('aria-label', 'record.deleteLabel', { context: recordDeletionContext(r) })}>${i18n.html('common.delete')}</button></span></div><p class="muted">${summary}</p>${detail || ShirohaPlatform.storage.lazy ? `<details data-native-record="${esc(r.id)}" ${nativeOpenRecords.has(r.id) ? 'open' : ''}><summary>${detailSummary}</summary><div class="table-wrap"><table><thead><tr><th>#</th><th>${i18n.html('question.stem')}</th><th>${i18n.html('record.yourAnswer')}</th><th>${i18n.html('question.correctAnswer')}</th><th>${i18n.html('common.result')}</th></tr></thead><tbody>${detail}</tbody></table></div></details>` : ''}</div>`;
-      }).join('') : emptyMessage;
+      }
 
       if (ShirohaPlatform.storage.lazy) {
         list.querySelectorAll('[data-native-record]').forEach(/* 只给尚需延迟加载的原生记录详情安装展开监听。 */ (element) => element.ontoggle = /* 接受最新展开请求并在原记录仍展开时渲染，避免关闭后回弹。 */ () => {
@@ -291,10 +444,52 @@
 
           renderRecords();
         });
+      } else {
+        list.querySelectorAll('[data-native-record]').forEach((element, index) => bindBrowserRecordDetails(element, rows[index], wrongOnly));
       }
     }
 
     /* SHIROHA_WEB_V38_5_RECORD_WRONG_ONLY_FILTER_END */
+    // 列表使用记录自带的成绩摘要，展开前无需读取原生题目快照。
+    function recordHeader(record) {
+      const title = trainingTitle(record);
+      const metadata = [trainingMode(record.mode), record.bankName, fmt(record.date), trainingCompletion(record)];
+      const context = [...new Set(metadata)].filter((item) => item && item !== title).map(esc).join(' · ');
+      const {
+        score,
+        totalScore,
+        passScore,
+        passed,
+      } = record;
+      const formatNumber = (value) => (value == null ? '—' : i18n.number(value));
+
+      const metrics = [];
+      if (score != null) {
+        metrics.push(['exam.score', `${formatNumber(score)} / ${formatNumber(totalScore)}`]);
+      }
+
+      metrics.push(
+        ['practice.accuracy', record.accuracy == null ? '—' : i18n.percent(record.accuracy)],
+        ['record.answeredTotal', `${formatNumber(record.answered)} / ${formatNumber(record.total)}`],
+        ['practice.correct', formatNumber(record.correct)],
+        ['practice.incorrect', formatNumber(record.wrong)],
+        ['practice.elapsed', record.duration == null ? '—' : ShirohaTraining.formatDuration(record.duration)],
+      );
+      if (score != null && passScore != null) {
+        const result = typeof passed === 'boolean' ? i18n.text(passed ? 'exam.passed' : 'exam.notPassed') : '';
+        metrics.push(['exam.passScore', [formatNumber(passScore), result].filter(Boolean).join(' · ')]);
+      }
+
+      const cells = metrics.map(([key, value]) => `<div><dt>${i18n.html(key)}</dt><dd>${esc(value)}</dd></div>`).join('');
+      return `<div class="training-history-row"><div class="record-heading"><h3>${esc(title)}</h3>
+        <p class="record-metadata">${context}</p></div><span class="training-record-actions">
+        <button type="button" class="ghost mini-btn" data-training-review="${esc(record.id)}">${i18n.html('practice.review')}</button>
+        <button type="button" class="ghost danger mini-btn" data-training-delete="${esc(record.id)}"
+          ${i18n.attribute('aria-label', 'record.deleteLabel', { context: recordDeletionContext(record) })}>${i18n.html('common.delete')}</button>
+        </span></div><dl class="record-metrics">${cells}</dl>`;
+    }
+
+    // 旧记录可能只保存成绩，无法据此推断训练的结束方式。
     function trainingCompletion(record) {
       const completion = record.reviewSummary?.completion || record.review?.completion;
       if (completion === 'completed') {
@@ -399,7 +594,19 @@
       trainingReview = null;
       trainingReviewRequest += 1;
       await switchViewV45(view.origin);
+      const fromDetail = view.focus?.hasAttribute('data-review-from-details');
       if (view.origin === 'records') {
+        // 桌面在切页时会释放正文。先展开原记录，让既有补读路径还原明细里的发起按钮。
+        if (fromDetail && nativeViewVisible('records')) {
+          const disclosures = $$('#records-list [data-native-record]').filter((node) => node.dataset.nativeRecord === view.record.id);
+          if (disclosures.length === 1) {
+            disclosures[0].open = true;
+            if (ShirohaPlatform.storage.lazy) {
+              nativeOpenRecords.add(view.record.id);
+            }
+          }
+        }
+
         await renderRecords();
       }
 
@@ -414,7 +621,9 @@
           main.scrollTop = view.scroll.main;
         }
 
-        const fallback = [...($(`#${view.origin}`)?.querySelectorAll('[data-training-review]') || [])].find((button) => button.dataset.trainingReview === view.record.id);
+        const buttons = [...($(`#${view.origin}`)?.querySelectorAll('[data-training-review]') || [])]
+          .filter((button) => button.dataset.trainingReview === view.record.id);
+        const fallback = buttons.find((button) => button.hasAttribute('data-review-from-details') === fromDetail) || buttons[0];
         const focus = view.focus?.isConnected ? view.focus : fallback;
         focus?.focus({ preventScroll: true });
       });
