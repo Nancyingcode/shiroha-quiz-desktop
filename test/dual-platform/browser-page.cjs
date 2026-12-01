@@ -889,6 +889,110 @@ function recordDeletionState() {
   return initial;
 }
 
+test('训练记录作答明细：错题保留本轮题号、完整快照题干和未作答状态', async (t) => {
+  const initial = webState();
+  const [sample] = initial.records;
+  const question = initial.banks[0].questions[0];
+  const longStem = `${'请根据材料对比两种方法的结果，再结合条件作出判断。'.repeat(6)}最终应选哪一项？`;
+  const details = Array.from({ length: 11 }, (_, index) => {
+    const number = index + 1;
+    const correct = ![3, 8, 11].includes(number);
+    const stem = number === 3 ? longStem : `样本 ${number}：${question.question}`;
+    const nativeQuestion = { ...question, id: `sample-${number}`, question: stem };
+    const chosen = correct ? ['A'] : ['B'];
+    return {
+      questionId: nativeQuestion.id,
+      type: question.type,
+      question: stem.slice(0, 120),
+      nativeQuestion,
+      correct,
+      answer: question.answer,
+      chosen: number === 11 ? [] : chosen,
+    };
+  });
+  const items = details.map((detail, detailIndex) => ({ questionId: detail.questionId, detailIndex }));
+  initial.records.push({
+    ...sample,
+    id: 'exam-review',
+    total: 11,
+    answered: 10,
+    wrong: 3,
+    correct: 8,
+    details,
+    review: { version: 1, items, completion: 'completed' },
+  });
+  const page = await pageFor(t, JSON.stringify(initial));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="records"]').click();
+  const record = page.locator('[data-native-record="exam-review"]');
+  const summary = record.locator('summary');
+  const rows = record.locator('.record-detail-row');
+  assert.equal(await rows.count(), 0);
+  await summary.click();
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 8);
+  const fullReview = record.getByRole('button', { name: '查看完整复盘' });
+  await fullReview.click();
+  await page.locator('#training-review.active').waitFor();
+  await page.locator('#training-answer-card-pager').getByRole('button', { name: '下一页', exact: true }).click();
+  await page.locator('[data-training-question="10"]').click();
+  assert.ok((await page.locator('#training-question').innerText()).includes(details[10].question));
+  await page.locator('#training-review-back').click();
+  await fullReview.and(page.locator(':focus')).waitFor({ timeout: 5000 });
+  await page.locator('#record-detail-filter-v385').selectOption('wrong');
+  assert.equal(await record.evaluate((node) => node.open), true);
+  const title = await summary.innerText();
+  assert.match(title, /3/);
+  assert.doesNotMatch(title, /8/);
+  assert.equal(await rows.count(), 3);
+  for (const [index, number] of [3, 8, 11].entries()) {
+    assert.match(await rows.nth(index).innerText(), new RegExp(`本轮第\\s*${number}\\s*题`));
+  }
+  assert.ok((await rows.first().innerText()).includes(longStem));
+  assert.match(await rows.last().innerText(), /未作答/);
+  assert.doesNotMatch(await rows.last().innerText(), /错误/);
+  await summary.click();
+  await rows.first().waitFor({ state: 'detached' });
+});
+
+test('训练记录作答明细：历史题序与多空答案在宽屏并排、窄屏完整堆叠', async (t) => {
+  const initial = webState();
+  const [record] = initial.records;
+  delete record.details[1].chosen;
+  const page = await pageFor(t, JSON.stringify(initial));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="records"]').click();
+  const disclosure = page.locator('[data-native-record="record-1"]');
+  const summary = disclosure.locator('summary');
+  await summary.click();
+  const title = await summary.innerText();
+  assert.match(title, /2/);
+  assert.doesNotMatch(title, /8/);
+  const rows = disclosure.locator('.record-detail-row');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 2);
+  const answers = rows.first().locator('.record-detail-answer');
+  assert.equal(await answers.count(), 2);
+  assert.match(await answers.first().innerText(), /你的(?:作答|答案)[\s\S]*北京市[\s\S]*京/);
+  assert.match(await answers.last().innerText(), /(?:正确|参考)答案[\s\S]*北京[\s\S]*北京市[\s\S]*京/);
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [first, second] = await answers.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+    const bounds = await page.locator('#records-list').boundingBox();
+    assert.ok(first.left >= bounds.x && second.right <= Math.min(bounds.x + bounds.width, width) + 1);
+    if (width === 360) {
+      assert.ok(first.bottom <= second.top);
+    } else {
+      assert.ok(first.right <= second.left && first.top === second.top);
+    }
+  }
+  await page.locator('#record-detail-filter-v385').selectOption('wrong');
+  assert.equal(await disclosure.evaluate((node) => node.open), true);
+  assert.equal(await rows.count(), 1);
+  assert.match(await rows.first().innerText(), /历史明细第\s*2\s*条/);
+  assert.match(await rows.first().locator('.record-detail-answer').first().innerText(), /遗失/);
+});
+
 test('训练记录删除：取消保留数据，确认只删除目标并刷新首页', async (t) => {
   const page = await pageFor(t, JSON.stringify(recordDeletionState()));
   page.setDefaultTimeout(3000);page.removeAllListeners('app-dialog');
@@ -5950,11 +6054,11 @@ test('第三批记录列表明细：关闭一项后其余展开明细继续补�
     globalThis.__finishRecordBatch();
   });
   await page.waitForFunction(() => globalThis.__recordBatchReads.some((ids) => ids.length === 1 && ids[0] === 'record-two'));
-  await page.waitForFunction(() => {
+  await page.waitForFunction((expectedQuestion) => {
     const first = globalThis.document.querySelector('[data-native-record="record-1"]');
     const second = globalThis.document.querySelector('[data-native-record="record-two"]');
-    return first && !first.open && second?.open && second.querySelector('tbody tr');
-  });
+    return first && !first.open && second?.open && second.innerText.includes(expectedQuestion);
+  }, initial.records[1].details[0].question);
 });
 
 test('第三批记录列表明细：无展开记录时初始化、分页与筛选保持正常', async (t) => {

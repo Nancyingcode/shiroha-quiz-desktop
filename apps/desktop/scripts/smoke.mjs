@@ -2023,9 +2023,9 @@ async function main() {
       assert.equal(await migratedRestart.page.locator('#bank-preview tbody tr').count(), 15);
       await migratedRestart.page.locator('.nav[data-view="records"]').click();
       await migratedRestart.page.locator('#records-list details').first().waitFor();
-      assert.equal(await migratedRestart.page.locator('#records-list tbody tr').count(), 0);
+      assert.equal(await migratedRestart.page.locator('#records-list .record-detail-row').count(), 0);
       await migratedRestart.page.locator('#records-list .record-item').filter({ has: migratedRestart.page.locator('[data-training-delete="old-record"]') }).locator('summary').click();
-      await migratedRestart.page.locator('#records-list').getByText('已删除题目的历史正文', { exact: true }).waitFor();
+      await migratedRestart.page.locator('#records-list .record-detail-row').getByText('已删除题目的历史正文', { exact: true }).waitFor();
       await migratedRestart.page.locator('.nav[data-view="favorites"]').click();
       const favorites = migratedRestart.page.locator('#favorites-list-v596');
       await favorites.locator('[data-preview-question="q64"]').waitFor();
