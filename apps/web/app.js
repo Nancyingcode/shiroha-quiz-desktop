@@ -88,7 +88,15 @@
       throw result.error;
     }
 
-    const snapshot = await ShirohaPlatform.storage.read();
+    let snapshot = await ShirohaPlatform.storage.read();
+    if (!snapshot && ShirohaPlatform.storage.seed) {
+      const seed = blankState();
+      const bank = builtInBank.defaultBank();
+      seed.banks.push(bank);
+      seed.activeBankId = bank.id;
+      snapshot = await ShirohaPlatform.storage.seed(seed);
+    }
+
     return snapshot ? migrateState(snapshot, KEY) : blankState();
   }
 
@@ -115,7 +123,11 @@
 
   // 清理本地数据前先取消在途操作，清理后让宿主按恢复场景重新初始化。
   async function clearStoredState() {
-    await ShirohaPlatform.harness?.cancelAll();
+    checkRestoreDrafts();
+    if (!ShirohaPlatform.storage.replaceSnapshot) {
+      await ShirohaPlatform.harness?.cancelAll();
+    }
+
     if (ShirohaPlatform.storage.reset) {
       await ShirohaPlatform.storage.reset();
     } else {
@@ -180,6 +192,11 @@
     save: saveSilent,
     renderAll,
     toast,
+    onAnswer: (answer) => {
+      if (answer.actionId && pendingAnswers) {
+        pendingAnswers.push(answer);
+      }
+    },
   });
   function beginNativeRender(view) {
     const version = (nativeRenderVersions.get(view) || 0) + 1;
@@ -407,7 +424,7 @@
       bankType: PRACTICE_SCOPE_BANK_V8916,
     },
     dialogs: ShirohaDialogs,
-    storage: { transaction: runMutation, save: saveSilent },
+    storage: { transaction: runMutation, save: saveSilent, formSaved: () => acceptForm(bankFormFields) },
     renderAll,
     toast,
     makeId,
@@ -442,7 +459,7 @@
     activeBank,
     setPracticeBankScope: setPracticeBankScopeV8916,
     normalizeText,
-    storage: { loadBanks: loadNativeBanks, transaction: runMutation, save: saveSilent },
+    storage: { loadBanks: loadNativeBanks, transaction: runMutation, save: () => saveSilent(undefined, true) },
     dialogs: ShirohaDialogs,
     renderAll,
     makeId,
@@ -985,6 +1002,9 @@
       save: saveSilent,
       renderAll,
       canStartEdit: () => applicationReady && !mutationBusy,
+
+      reloadForEdit,
+      onSaved: () => importDraftPersistence.markCommitted(),
     },
   });
   const {
@@ -1211,6 +1231,8 @@
     settings: aiSettings,
     transport: aiTransport,
     storage: {
+      formSaved: (mode) => acceptForm(`#ai-execution-api,#ai-execution-harness,${mode === 'api' ? '#ai-api-settings-fields' : '#ai-harness-settings'} :is(input,select,textarea)`),
+
       readConfig: ensureAiImportStateV99,
       setConfig: (config) => {
         state.settings.aiImportV99 = config;
@@ -1455,7 +1477,8 @@
     setPracticeBankScope: setPracticeBankScopeV8916,
     loadNativeBanks,
     runMutation,
-    saveSilent,
+    saveSilent: () => saveSilent(undefined, true),
+
     isStringTooLargeError: isStringTooLargeErrorV376,
     collectImportWarnings,
     cleanImportedQuestion,
@@ -1465,14 +1488,22 @@
     view: { select: $, renderAll, showNotice, toast, warnDev },
   });
 
-  // 切页释放题目缓存前避开在途读写，并保留当前练习和考试的题目。
+  // 切页释放缓存时保留考试、练习和编辑草稿的原始题面，供交卷和逐题冲突检查使用。
   function releaseNativeView() {
     if (nativeReads.size || mutationBusy) {
       return;
     }
 
     const activeItems = [...(practiceSession.current.items || []), ...(examSession.current.items || [])];
-    ShirohaPlatform.storage.releaseView?.(state, activeItems.map(practiceQuestionRef));
+    const keep = activeItems.map(practiceQuestionRef);
+    const edit = bankEditor.current();
+    if (edit?.previewQuestions) {
+      for (const questionId of edit.previewQuestions.keys()) {
+        keep.push({ bankId: edit.bankId, questionId });
+      }
+    }
+
+    ShirohaPlatform.storage.releaseView?.(state, keep);
 
     nativeOpenRecords.clear();
   }
@@ -1569,6 +1600,7 @@
       shell.updateView(target);
       releaseNativeView();
       renderNativeView();
+      void desktopSync?.refresh();
       if (target === 'practice' && practiceSession.current.items.length && !practiceSession.current.completed) {
         enterPracticeFocus();
         renderPracticeQuestion();
@@ -1660,9 +1692,12 @@
   }
 
   // 保存失败时保留错误供外层变更回滚，并把错误传给调用者。
-  async function saveSilent(operationId) {
+  async function saveSilent(operationId, strictRevision = false) {
     try {
-      await ShirohaPlatform.saves.save(JSON.parse(serializeState()), operationId);
+      await ShirohaPlatform.saves.save(JSON.parse(serializeState()), operationId, pendingAnswers || [], strictRevision);
+      if (pendingAnswers) {
+        pendingAnswers.length = 0;
+      }
     } catch (error) {
       mutationSaveError = error;
       throw error;
@@ -1682,10 +1717,11 @@
   }
 
   // 按钮未就绪也会禁用，只有连接测试的在途标记才代表业务占用。
-  function aiTasksBusyV99() {
+  function aiTasksBusyV99(localOnly = false) {
     const importBusy = aiImportSessions.importRequest.running || aiImportSessions.previewRequest.running;
+    const harness = ShirohaPlatform.harness?.status();
     return importBusy || practiceAiSessions.isBusy() || reviewAiSessions.isBusy()
-      || !!ShirohaPlatform.harness?.status().busy || isConnectionTestingV99();
+      || Boolean(localOnly ? harness?.pageBusy : harness?.busy) || isConnectionTestingV99();
   }
 
   /* SHIROHA_WEB_ISSUE_99_AI_IMPORT_END */
@@ -1906,7 +1942,7 @@
             return false;
           }
 
-          await ShirohaPlatform.harness?.cancelAll();
+          checkRestoreDrafts();
           await ShirohaPlatform.saves.idle();
           await ShirohaPlatform.storage.restoreSnapshot(name);
           return true;
@@ -2110,10 +2146,7 @@
     renderBankSelect();
     renderMergeSelect();
     renderBankList();
-    renderBankPreview();
-    renderWrongBook();
-    renderFavoritesPageV596();
-    renderRecords();
+    const lists = [renderBankPreview(), renderWrongBook(), renderFavoritesPageV596(), renderRecords()];
     renderRecentTraining();
     renderBankInputs();
     builtInBank.render();
@@ -2125,6 +2158,7 @@
     importPage.refreshAppendTarget();
     syncHomeVersionPromptV586();
     syncPracticeStartUiV58916(true);
+    return Promise.all(lists);
   }
 
   /* SHIROHA_WEB_V24_CROSS_PLATFORM_NATIVE_INTEROP */
@@ -2170,7 +2204,7 @@
     CURRENT_SCHEMA_VERSION,
     RICH_CONTENT_VERSION_V57,
   });
-  const buildBackupPayloadV23 = (banks, exportType, includeAll) => backupData.buildBackupPayloadV23(state, banks, exportType, includeAll);
+  const buildBackupPayloadV23 = (banks, exportType, includeAll, snapshot = state) => backupData.buildBackupPayloadV23(snapshot, banks, exportType, includeAll);
 
   const { normalizeBackupPayloadV23 } = backupData;
   const mergeBackupBanksV23 = (normalized) => backupData.mergeBackupBanksV23(state, normalized);
@@ -2181,7 +2215,7 @@
     selection: bankSelection,
     serializeBank: serializeBankForCrossExportV53,
     backupData,
-    reads: { banks: loadNativeBanks, records: loadNativeRecords, all: loadNativeAll },
+    reads: { banks: loadNativeBanks, records: loadNativeRecords, all: loadNativeAll, snapshot: ShirohaPlatform.storage?.exportSnapshot },
     output: {
       download: downloadBlob,
       setPreview: setBackupPreviewV23,
@@ -2214,6 +2248,11 @@
       transaction: runMutation,
       loadAll: loadNativeAll,
       save: saveSilent,
+      replace: ShirohaPlatform.storage?.replaceSnapshot && (async () => {
+        checkRestoreDrafts();
+        await ShirohaPlatform.storage.replaceSnapshot(JSON.parse(serializeState()));
+        await ShirohaPlatform.credentials.initialize(ensureAiImportStateV99(), state.serviceConfigurations);
+      }),
       saveFailed: () => Boolean(mutationSaveError),
     },
     view: {
@@ -2292,6 +2331,8 @@
     },
 
     clearWebdavStorageV378: backupRestore.clearWebdavConfig,
+    formSaved: () => acceptForm(webdavFormFields),
+
     loadNativeAll,
     getState: () => state,
 
@@ -2372,6 +2413,7 @@
     shell.updateView(viewId);
     releaseNativeView();
     renderNativeView();
+    void desktopSync?.refresh();
     if (viewId === 'practice' && resumePractice && practiceSession.current.items.length && !practiceSession.current.completed) {
       enterPracticeFocus();
       renderPracticeQuestion();
@@ -2393,12 +2435,190 @@
   // 页面拥有单个写入事务；保存期间冻结交互，避免失败回滚覆盖后续编辑。
   // 仅 action 的同步调用链可加入当前事务；action 返回或抛错时立即重置，异步期间仍由 mutationBusy 独占。
   let mutationBusy = false;
+  // 答题意图与本窗事务同生共灭。回执确认后清空，失败时由原作答动作重建。
+  let pendingAnswers = null;
   let enteringMutation = false;
   let mutationSaveError = null;
   let applicationReady = false;
+  let awaitingDatabaseRepair = false;
   // 启动代次只属于当前窗口；恢复后的新启动不能沿用旧冷启动检查。
   let applicationStarted = false;
   let applicationGeneration = 0;
+  // 用户输入归当前窗口。跨窗更新只重读持久化模型，考试题面和编辑预览保留打开时的版本。
+  function ownsEditDraft() {
+    return Boolean(bankEditor.current() || document.querySelector('#edit-modal:not(.hidden)')
+      || importDraftPersistence.hasPending() || hasPendingForm());
+  }
+
+  // 整库替换会使当前题面失效，所有进行中的学习会话也必须先结束。
+  function ownsStudyDraft() {
+    const exam = examSession.current;
+    const practice = practiceSession.current;
+    return Boolean((exam.items.length && !exam.submitted)
+      || (practice.items.length && !practice.completed)
+      || ownsEditDraft());
+  }
+
+  function checkRestoreDrafts() {
+    if (ShirohaPlatform.storage.replaceSnapshot && ownsStudyDraft()) {
+      throw new Error(i18n.text('window.restoreOwnDraft'));
+    }
+  }
+
+  function restoreWouldInterrupt() {
+    return mutationBusy || Boolean(mutationSaveError) || ownsStudyDraft()
+      || ocrSession.isRunning() || webdavPanel.isBusy() || aiTasksBusyV99(true);
+  }
+
+  const bankFormFields = '#bank-rename-input,#bank-group-rename-input-v58';
+  const aiFormFields = '#ai-settings input:not([readonly]),#ai-settings select,#ai-settings textarea:not([readonly])';
+  const webdavFormFields = '#webdav-panel-v378 input:not([readonly])';
+  const trackedFormFields = [bankFormFields, aiFormFields, webdavFormFields].join(',');
+  // 草稿归本窗口的输入控件所有；隐藏面板仍保留输入，只有对应保存或控件销毁才释放。
+  const dirtyFormFields = new Set();
+  const initialFormValues = new WeakMap();
+  function formValue(field) {
+    return ['checkbox', 'radio'].includes(field.type) ? field.checked : field.value;
+  }
+
+  // 仅清除成功提交的表单，其他窗口状态通知或不相关的保存不能结算本地输入。
+  function acceptForm(selector) {
+    for (const field of dirtyFormFields) {
+      if (field.matches(selector)) {
+        dirtyFormFields.delete(field);
+        initialFormValues.delete(field);
+      }
+    }
+  }
+
+  // 清除已被替换的 DOM 控件；切到其他面板不会丢弃仍然存在的字段。
+  function hasPendingForm() {
+    for (const field of dirtyFormFields) {
+      if (!field.isConnected) {
+        dirtyFormFields.delete(field);
+      }
+    }
+
+    return dirtyFormFields.size > 0;
+  }
+
+  function safeToRefresh() {
+    return applicationReady && !mutationBusy && !mutationSaveError && !nativeReads.size
+      && !bankEditor.current() && !hasPendingForm()
+      && !document.querySelector('#edit-modal:not(.hidden),dialog[open]');
+  }
+
+  // 用户选定以最新版本重开草稿后才更新编辑基线。旧窗口或已退出的编辑器不能接收回包。
+  async function reloadForEdit(isCurrent) {
+    const { storage } = ShirohaPlatform;
+    const navigation = { activeBankId: state.activeBankId, practiceScope: state.settings.practiceScope };
+    const snapshot = await storage.read(navigation, isCurrent);
+    if (!snapshot || !isCurrent()) {
+      return false;
+    }
+
+    updateDesktopState(snapshot);
+    mutationSaveError = null;
+    retryMutation = null;
+    return true;
+  }
+
+  // 可选字段也可能被另一窗口删除，更新时保留共享 state 对象的身份。
+  function updateDesktopState(snapshot) {
+    for (const key of Object.keys(state)) {
+      if (!Object.hasOwn(snapshot, key)) {
+        delete state[key];
+      }
+    }
+
+    Object.assign(state, migrateState(snapshot, KEY));
+    const recordIds = new Set(state.records.map((record) => record.id));
+    for (const id of nativeOpenRecords) {
+      if (!recordIds.has(id)) {
+        nativeOpenRecords.delete(id);
+      }
+    }
+  }
+
+  // 摘要与当前页面分开更新。切换数据代次后的窗口通过冷启动重建服务配置和缓存。
+  async function refreshFromDesktop(changed) {
+    if (mutationBusy) {
+      return;
+    }
+
+    const { storage } = ShirohaPlatform;
+    if (!applicationReady) {
+      // 另一窗口修复损坏库或完成旧数据迁移后再重启。普通聚焦或被取消的恢复继续显示原提示。
+      if (awaitingDatabaseRepair && changed) {
+        location.reload();
+      }
+
+      return;
+    }
+
+    const known = storage.version();
+    const localCommit = storage.lastCommit();
+    const latest = await storage.latestVersion();
+    if (latest.generation !== known.generation) {
+      location.reload();
+      return;
+    }
+
+    if (known.revision === latest.revision || !safeToRefresh()) {
+      return;
+    }
+
+    const navigation = { activeBankId: state.activeBankId, practiceScope: state.settings.practiceScope };
+    const snapshot = await storage.read(navigation, () => safeToRefresh()
+      && storage.lastCommit() === localCommit && storage.version().generation === known.generation);
+    if (snapshot) {
+      const previousServices = JSON.stringify([state.settings.aiImportV99, state.serviceConfigurations]);
+      updateDesktopState(snapshot);
+      await pagination.preserveViewPosition(renderAll);
+      if (previousServices !== JSON.stringify([state.settings.aiImportV99, state.serviceConfigurations])) {
+        await ShirohaPlatform.credentials.initialize(ensureAiImportStateV99(), state.serviceConfigurations);
+      }
+    }
+  }
+
+  const desktopSync = globalThis.ShirohaDesktopCoordination?.create({
+    host: globalThis.ShirohaDesktopHost,
+    busy: restoreWouldInterrupt,
+    lock: (locked) => {
+      if (applicationReady) {
+        lockApplication(locked);
+      }
+    },
+
+    blocked: () => platformStatus(i18n.text('window.restorePeerDraft'), true),
+
+    refresh: refreshFromDesktop,
+    report: (error) => platformStatus(error.message || i18n.text('storage.readFailed'), true),
+  });
+  const syncReady = desktopSync?.start();
+  if (desktopSync) {
+    window.addEventListener('focus', desktopSync.refresh);
+    document.addEventListener('focusin', ({ target }) => {
+      if (target.matches(trackedFormFields) && target.type !== 'password' && !dirtyFormFields.has(target)) {
+        initialFormValues.set(target, formValue(target));
+      }
+    });
+
+    // 勾选与选择框也由用户产生更改，恢复原值后可直接接受后续后台刷新。
+    const trackForm = ({ target }) => {
+      if (target.matches(trackedFormFields)) {
+        if (initialFormValues.has(target) && initialFormValues.get(target) === formValue(target)) {
+          dirtyFormFields.delete(target);
+        } else {
+          dirtyFormFields.add(target);
+        }
+      }
+    };
+
+    document.addEventListener('input', trackForm);
+    document.addEventListener('change', trackForm);
+  }
+
   let retryMutation = null;
   // 将平台读写状态呈现在可访问的通知区，失败时保留对应样式。
   function platformStatus(message, failed = false) {
@@ -2468,11 +2688,12 @@
       return action();
     }
 
-    if (mutationBusy || !applicationReady) {
+    if (mutationBusy || !applicationReady || desktopSync?.frozen()) {
       return false;
     }
 
     mutationBusy = true;
+    pendingAnswers = [];
     mutationSaveError = null;
     lockApplication(true);
     platformStatus(i18n.text('storage.saving'));
@@ -2483,7 +2704,9 @@
     const practiceBefore = practiceSession.current;
     const examBefore = examSession.current;
     const rollback = mutationCheckpoint([state, practiceBefore, examBefore]);
-    const revisionBefore = ShirohaPlatform.storage.revision();
+    const committed = () => ShirohaPlatform.storage.lastCommit?.() ?? ShirohaPlatform.storage.revision();
+
+    const revisionBefore = committed();
     const focused = document.activeElement;
     try {
       ShirohaPlatform.saves.resume();
@@ -2504,7 +2727,7 @@
       platformStatus('');
       return value === undefined ? true : value;
     } catch (error) {
-      if (ShirohaPlatform.storage.revision() !== revisionBefore) {
+      if (committed() !== revisionBefore) {
         mutationSaveError = null;
         retryMutation = null;
         platformStatus(i18n.text('storage.refreshFailed'), true);
@@ -2532,18 +2755,20 @@
         }
       });
 
-      retryMutation = retry;
+      retryMutation = error?.code === 'outcome_unknown' ? null : retry;
 
       platformStatus(error?.message || i18n.text('storage.saveFailed'), true);
       return false;
     } finally {
       mutationBusy = false;
+      pendingAnswers = null;
       lockApplication(false);
       if (focused?.isConnected) {
         focused.focus();
       }
 
       renderNativeView();
+      void desktopSync?.refresh();
     }
   }
 
@@ -2641,6 +2866,7 @@
 
   // 在本地数据与凭据就绪后开放界面，忽略上一代启动迟到的 AI 状态。
   async function startApplication() {
+    awaitingDatabaseRepair = false;
     const coldStart = !applicationStarted;
     applicationStarted = true;
     applicationGeneration += 1;
@@ -2654,6 +2880,7 @@
     document.body.dataset.storageState = 'loading';
     platformStatus(i18n.text('shell.loading'));
     try {
+      await syncReady;
       Object.assign(state, await loadState());
       await ShirohaPlatform.credentials.initialize(ensureAiImportStateV99(), state.serviceConfigurations);
       const harnessInitialization = ShirohaPlatform.harness?.initialize({ restored: !coldStart });
@@ -2697,7 +2924,15 @@
     } catch (error) {
       applicationReady = false;
       studyDashboard.stop();
+      if (globalThis.ShirohaDesktopHost && !['corrupt_data', 'integrity_failed', 'migration_required'].includes(error?.code)) {
+        document.body.dataset.storageState = 'unavailable';
+        retryMutation = startApplication;
+        platformStatus(error.message || i18n.text('storage.initializationFailed'), true);
+        return;
+      }
+
       document.body.dataset.storageState = 'recovery_required';
+      awaitingDatabaseRepair = true;
       retryMutation = startApplication;
       platformStatus(error?.message || i18n.text('storage.initializationFailed'), true);
       const button = document.createElement('button');
@@ -2802,21 +3037,30 @@
         return false;
       }
 
-      if (ocrSession.isRunning()) {
-        if (!await ShirohaDialogs.confirm('OCR 尚未结束。取消识别并退出？')) {
-          return false;
-        }
-
-        ocrSession.cancel();
+      if (!mutationSaveError && ownsEditDraft() && !await ShirohaDialogs.confirm(i18n.text('window.closeDraft'))) {
+        return false;
       }
 
-      if (webdavPanel.isBusy() || aiTasksBusyV99()) {
-        if (!await ShirohaDialogs.confirm('网络任务尚未结束。取消并退出？已经发送的上传可能到达远端，下次请先核对列表。')) {
-          return false;
-        }
+      const runningOcr = ocrSession.isRunning();
+      if (runningOcr && !await ShirohaDialogs.confirm('OCR 尚未结束。取消识别并退出？')) {
+        return false;
       }
 
       try {
+        const runningNetwork = webdavPanel.isBusy() || aiTasksBusyV99(true);
+        if (runningNetwork && !await ShirohaDialogs.confirm('网络任务尚未结束。取消并退出？已经发送的上传可能到达远端，下次请先核对列表。')) {
+          return false;
+        }
+
+        if (!runningNetwork && !runningOcr && await globalThis.ShirohaDesktopHost.window?.isPageBusy?.()
+          && !await ShirohaDialogs.confirm(i18n.text('window.closeNativeTask'))) {
+          return false;
+        }
+
+        if (runningOcr) {
+          ocrSession.cancel();
+        }
+
         await ShirohaPlatform.harness?.cancelAll();
         await ShirohaPlatform.network.cancelAll?.();
         await ShirohaPlatform.saves.idle();

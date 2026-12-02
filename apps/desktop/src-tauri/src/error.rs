@@ -22,8 +22,12 @@ impl From<std::io::Error> for Error {
     }
 }
 impl From<rusqlite::Error> for Error {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::new("storage_unavailable")
+    fn from(error: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        match error.sqlite_error_code() {
+            Some(DatabaseCorrupt | NotADatabase) => Self::new("corrupt_data"),
+            _ => Self::new("storage_unavailable"),
+        }
     }
 }
 impl From<serde_json::Error> for Error {

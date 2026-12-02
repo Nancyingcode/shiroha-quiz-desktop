@@ -85,6 +85,7 @@
         }
 
         renderSavedApiSettingsV99(config);
+        storage.formSaved?.('api');
         syncImportAction();
         showNotice(i18n.text('ai.settingsTitle'), i18n.text('ai.settingsSaved'), 'ok');
       } catch (error) {
@@ -105,6 +106,7 @@
       if (harness?.formMode() === 'harness') {
         try {
           await harness.saveMode('harness');
+          storage.formSaved?.('harness');
           setAiSettingsStatusV99(i18n.text('ai.harnessSaved'), 'ok');
           syncImportAction();
           updateAiConnectionPillV99('idle');
@@ -139,6 +141,7 @@
       try {
         await harness.cancelAll();
         await harness.clear();
+        storage.formSaved?.('harness');
         setAiSettingsStatusV99(i18n.text('ai.codexCleared'));
         updateAiConnectionPillV99('idle');
         syncImportAction();
@@ -167,6 +170,7 @@
       await credentials.finalize?.(undoCredential);
       reset();
       renderAiSettingsV99();
+      storage.formSaved?.('api');
       setAiSettingsStatusV99(i18n.text('ai.cleared'));
       syncImportAction();
       showNotice(i18n.text('ai.settingsTitle'), i18n.text('ai.clearedResult'), 'ok');

@@ -17,6 +17,7 @@ function fixture(overrides = {}) {
     ocrSession: { isRunning: () => false, cancel() {} },
     practice: { items: [] },
     totalPracticeFilledCount: () => 0,
+    ownsEditDraft: () => false,
     $: () => null,
     webdavPanel: { isBusy: () => false },
     aiImportSessions: { importRequest: { running: false }, previewRequest: { running: false } },
@@ -62,6 +63,24 @@ test('unfinished exam, OCR and single-question AI can cancel exit', async () => 
     assert.equal(await f.close(), false);
     assert.equal(f.prompts.length, 1);
   }
+});
+
+test('本窗的编辑、未解析文本或表单需确认退出，其他窗独占任务不拦截', async () => {
+  const editing = fixture({ ownsEditDraft: () => true });
+  assert.equal(await editing.close(), false);
+  assert.equal(editing.prompts.length, 1);
+  const inactive = fixture({
+    ShirohaPlatform: {
+      harness: { status: () => ({ busy: true, pageBusy: false }), cancelAll() {} },
+      network: {},
+      saves: { idle() {} },
+    },
+  });
+  assert.equal(await inactive.close(), true);
+  assert.deepEqual(inactive.prompts, []);
+  const exporting = fixture({ ShirohaDesktopHost: { window: { isPageBusy: async () => true } } });
+  assert.equal(await exporting.close(), false);
+  assert.match(exporting.prompts[0], /本窗口.*任务/);
 });
 
 test('退出共用连接测试在途标记，普通禁用按钮不拦截退出', async () => {

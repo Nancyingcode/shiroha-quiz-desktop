@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, realpath, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { captureBackupRestoreFixture } from './bank-operations-smoke.mjs';
 
 /** @typedef {import('playwright-core').Page} Page */
@@ -44,6 +48,8 @@ async function traceRestore(page, failure = null) {
         call = { kind: 'restore-point' };
       } else if (command === 'local_checkpoint') {
         call = { kind: 'checkpoint' };
+      } else if (command === 'local_replace') {
+        call = { kind: 'replace' };
       } else if (['local_write', 'local_commit'].includes(command)) {
         call = { kind: 'write', id: String(args?.operationId) };
       } else if (command === 'service_credential' && ['invalidate', 'stage', 'rollback', 'commit'].includes(request?.kind || '')) {
@@ -57,6 +63,10 @@ async function traceRestore(page, failure = null) {
 
       if (call) {
         trace.calls.push(call);
+        if (call.kind === 'replace' && trace.failure === 'preflight') {
+          trace.failure = null;
+          return callNative(command, { ...args, snapshot: { schemaVersion: 999 } });
+        }
         if (trace.failure === call.kind) {
           trace.failure = null;
           throw new Error('隔离恢复故障');
@@ -88,11 +98,16 @@ function traceCalls(page) {
 }
 
 /** @param {Page} page */
-function readRevision(page) {
+function readVersion(page) {
   return page.evaluate(async () => {
     const host = /** @type {NativeHost} */ (Reflect.get(globalThis, 'ShirohaDesktopHost'));
-    return (/** @type {{revision: number}} */ (await host.invoke('local_initialize'))).revision;
+    return /** @type {Promise<import('../../web/platform/runtime.d.ts').LibraryVersion>} */ (host.invoke('local_query', { query: { kind: 'version' } }));
   });
+}
+
+/** @param {Page} page */
+async function readRevision(page) {
+  return (await readVersion(page)).revision;
 }
 
 /** @param {Page} page @param {ReadSnapshot} readSnapshot */
@@ -184,6 +199,8 @@ async function pickWebdavBackup(page, file, mode) {
     };
   }, { name, digest, bytes: file.bytes });
   await page.locator('#webdav-endpoint-v378').fill('http://127.0.0.1:1/dav');
+  await page.locator('#webdav-save-v378').click();
+  await page.locator('#webdav-status-v378').filter({ hasText: '配置已保存' }).waitFor();
   await page.locator('#webdav-refresh-v378').click();
   await page.locator(`[data-webdav-restore-v378="${name}"]`).click();
   await page.locator('#webdav-restore-mode-v378').selectOption(mode);
@@ -292,11 +309,60 @@ export async function backupRestorePathsSmoke(page, readSnapshot) {
   return { routes: 5, sizes: source.banks.map((bank) => bank.questions.length), reloaded: true };
 }
 
-/** @param {Page} page @param {ReadSnapshot} readSnapshot */
-export async function backupRestoreFailuresSmoke(page, readSnapshot) {
+/** @param {string} profile @param {string} phase @param {() => Promise<void>} attempt */
+async function withRestoreFailure(profile, phase, attempt) {
+  const root = await realpath(profile);
+  assert.equal(path.dirname(root), await realpath(tmpdir()));
+  assert(path.basename(root).startsWith('shiroha-native-smoke-'));
+  assert.equal(await readFile(path.join(root, 'test-isolation'), 'utf8'), 'fake-credentials\nnetwork-denied\n');
+  if (phase === 'checkpoint') {
+    const snapshots = path.join(root, 'snapshots');
+    assert.equal(await realpath(snapshots), snapshots);
+    const temporary = await mkdtemp(path.join(root, 'checkpoint-fault-'));
+    assert.equal(path.dirname(await realpath(temporary)), root);
+    const preserved = path.join(temporary, 'snapshots');
+    // 临时占用恢复点目录名，使真实的 SQLite 备份操作在写入库之前失败。
+    await rename(snapshots, preserved);
+    try {
+      await writeFile(snapshots, 'isolated checkpoint fault', { flag: 'wx' });
+      try { await attempt(); } finally { await unlink(snapshots); }
+    } finally {
+      await rename(preserved, snapshots);
+      await rmdir(temporary);
+    }
+    return;
+  }
+
+  if (phase === 'write') {
+    const marker = await readFile(path.join(root, 'active.json'), 'utf8').catch((error) => {
+      if (error.code !== 'ENOENT') { throw error; }
+      return null;
+    });
+    let data = root;
+    if (marker !== null) {
+      const active = JSON.parse(marker);
+      assert.match(active, /^[a-f\d-]{36}$/);
+      data = path.join(root, 'generations', active);
+    }
+    const database = path.join(data, 'library.sqlite3');
+    assert.equal(await realpath(database), database);
+    const connection = new DatabaseSync(database);
+    try {
+      // 最后一个回执写入失败，SQLite 必须一并回滚此前的数据及 generation 更新。
+      connection.exec("CREATE TRIGGER smoke_refuse_receipt BEFORE INSERT ON operations BEGIN SELECT RAISE(ABORT, 'isolated write fault'); END");
+      try { await attempt(); } finally { connection.exec('DROP TRIGGER smoke_refuse_receipt'); }
+    } finally { connection.close(); }
+    return;
+  }
+
+  await attempt();
+}
+
+/** @param {Page} page @param {ReadSnapshot} readSnapshot @param {string} profile */
+export async function backupRestoreFailuresSmoke(page, readSnapshot, profile) {
   const { json, source, resetTarget } = await captureBackupRestoreFixture(page, readSnapshot);
   const before = await resetTarget();
-  const revision = await readRevision(page);
+  const version = await readVersion(page);
   await openSettings(page);
   await traceRestore(page);
   const faulty = JSON.parse(Buffer.from(json.bytes).toString('utf8'));
@@ -305,30 +371,23 @@ export async function backupRestoreFailuresSmoke(page, readSnapshot) {
   await page.locator('#import-summary').filter({ hasText: '备份缺少图片' }).waitFor({ state: 'attached' });
   await page.locator('body[data-storage-state="ready"]').waitFor();
   assert.deepEqual(await traceCalls(page), []);
-  assert.equal(await readRevision(page), revision);
+  assert.deepEqual(await readVersion(page), version);
 
   const retry = page.locator('#platform-status.failed').getByRole('button', { name: '重试', exact: true });
-  for (const failure of ['read', 'checkpoint', 'write']) {
+  for (const failure of ['preflight', 'checkpoint', 'write']) {
     await armFailure(page, failure);
-    if (failure === 'read') {
-      await pickBackupFile(page, json, 'overwrite');
-    } else {
-      await retry.click();
-    }
-    await confirm(page, '覆盖恢复会清空');
-    await retry.waitFor();
-    const kinds = (await traceCalls(page)).map((call) => call.kind);
-    const writePhases = kinds.filter((kind) => kind !== 'read');
-    assert(kinds.includes('read'));
-    if (failure === 'read') {
-      assert.deepEqual(writePhases, []);
-    } else if (failure === 'checkpoint') {
-      assert.deepEqual(writePhases, ['checkpoint']);
-    } else {
-      assert.deepEqual(writePhases, ['checkpoint', 'cancel-harness', 'invalidate', 'write']);
-    }
+    await withRestoreFailure(profile, failure, async () => {
+      if (failure === 'preflight') {
+        await pickBackupFile(page, json, 'overwrite');
+      } else {
+        await retry.click();
+      }
+      await confirm(page, '覆盖恢复会清空');
+      await retry.waitFor();
+    });
+    assert.deepEqual((await traceCalls(page)).map((call) => call.kind), ['replace']);
 
-    assert.equal(await readRevision(page), revision);
+    assert.deepEqual(await readVersion(page), version);
     assert.deepEqual(await readSnapshot(page), before);
     assert.equal(await page.locator('#active-bank-select').inputValue(), before.activeBankId);
   }
@@ -337,9 +396,11 @@ export async function backupRestoreFailuresSmoke(page, readSnapshot) {
   await retry.click();
   await confirm(page, '覆盖恢复会清空');
   await page.locator('body[data-storage-state="ready"]').waitFor();
-  assert.equal(await readRevision(page), revision + 1);
+  const restored = await readVersion(page);
+  assert.equal(restored.revision, version.revision + 1);
+  assert.notEqual(restored.generation, version.generation);
   assertRestoredSnapshot(await reloadSnapshot(page, readSnapshot), before, source, { merge: false, legacy: false });
-  return { rejected: ['missing-media', 'read', 'checkpoint', 'write'], saveRetries: 1, reloaded: true };
+  return { rejected: ['missing-media', 'preflight', 'checkpoint', 'write'], saveRetries: 1, reloaded: true };
 }
 
 /** @param {Page} page @param {ReadSnapshot} readSnapshot */
@@ -372,7 +433,7 @@ export async function normalRecoveryPointSmoke(page, readSnapshot) {
   await panel.getByRole('button', { name: '恢复选中的数据' }).click();
   await confirm(page, '用选中的恢复点');
   await page.waitForFunction(() => Boolean(Reflect.get(globalThis, '__backupRestoreTrace')?.releaseIdle));
-  assert.deepEqual((await traceCalls(page)).map((call) => call.kind), ['cancel-harness', 'idle']);
+  assert.deepEqual((await traceCalls(page)).map((call) => call.kind), ['idle']);
   assert.deepEqual(await readSnapshot(page), before);
   const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame());
   await page.evaluate(() => Reflect.get(globalThis, '__backupRestoreTrace').releaseIdle());

@@ -1,15 +1,16 @@
 (() => {
-  /** @typedef {{minimize: () => Promise<void>, toggleMaximize: () => Promise<void>, isMaximized: () => Promise<boolean>, close: () => Promise<void>, startDragging: () => Promise<void>}} DesktopWindow */
+  /** @typedef {{newWindow: () => Promise<void>, minimize: () => Promise<void>, toggleMaximize: () => Promise<void>, isMaximized: () => Promise<boolean>, close: () => Promise<void>, startDragging: () => Promise<void>}} DesktopWindow */
   const host = /** @type {Window & {ShirohaDesktopHost?: {window: DesktopWindow}}} */ (window);
   /** @typedef {import('../../web/platform/runtime').LocaleGlobals} LocaleGlobals */
   const { ShirohaI18n: i18n } = /** @type {typeof globalThis & LocaleGlobals} */ (globalThis);
   const titlebar = document.getElementById('desktop-titlebar');
   const drag = document.getElementById('desktop-window-drag');
   const status = document.getElementById('desktop-window-status');
+  const newWindow = /** @type {HTMLButtonElement | null} */ (document.getElementById('desktop-window-new'));
   const minimize = /** @type {HTMLButtonElement | null} */ (document.getElementById('desktop-window-minimize'));
   const maximize = /** @type {HTMLButtonElement | null} */ (document.getElementById('desktop-window-maximize'));
   const close = /** @type {HTMLButtonElement | null} */ (document.getElementById('desktop-window-close'));
-  if (!titlebar || !drag || !status || !minimize || !maximize || !close) { return; }
+  if (!titlebar || !drag || !status || !newWindow || !minimize || !maximize || !close) { return; }
   const captionName = drag.querySelector('span');
   if (captionName) {
     // 按钮保留在 body 下以沿用保存锁；本页面观察标题宽度，字体缩放后仍紧邻名称。
@@ -22,7 +23,7 @@
     syncNavigationPosition();
     new window.ResizeObserver(syncNavigationPosition).observe(captionName);
   }
-  const buttons = [minimize, maximize, close];
+  const buttons = [newWindow, minimize, maximize, close];
   const appWindow = host.ShirohaDesktopHost?.window;
   if (!appWindow) {
     status.hidden = false;
@@ -68,6 +69,16 @@
   minimize.addEventListener('click', () => {
     window.dispatchEvent(new Event('shiroha:practice-hidden'));
     void run(() => appWindow.minimize());
+  });
+  newWindow.addEventListener('click', () => {
+    void run(() => appWindow.newWindow());
+  });
+  window.addEventListener('keydown', (event) => {
+    const newWindowShortcut = event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+    if (newWindowShortcut && event.key.toLowerCase() === 'n' && !event.repeat) {
+      event.preventDefault();
+      void run(() => appWindow.newWindow());
+    }
   });
   maximize.addEventListener('click', () => {
     void run(() => appWindow.toggleMaximize());

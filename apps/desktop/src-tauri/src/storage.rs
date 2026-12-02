@@ -12,7 +12,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 type Entries = BTreeMap<(String, String), String>;
 pub struct Store {
@@ -263,6 +263,41 @@ fn activate_generation(root: &Path, destination: &Path, generation: &str) -> Res
 }
 
 impl Store {
+    pub fn summary_response(&self) -> Result<Value> {
+        let snapshot = self.summary()?;
+        Ok(
+            json!({"revision":self.revision()?,"generation":self.generation()?,"hasData":snapshot.is_some(),"snapshot":snapshot}),
+        )
+    }
+    pub fn latest_questions(&self, bank_id: &str, ids: &[String]) -> Result<Vec<Value>> {
+        if ids.is_empty() || ids.len() > 200 {
+            return Err(Error::new("invalid_input"));
+        }
+        let category = format!("questions:{bank_id}");
+        let mut result = Vec::new();
+        let mut remaining = MAX_SNAPSHOT_BYTES;
+        for id in ids {
+            let payload: Option<String> = self
+                .connection
+                .query_row(
+                    "SELECT payload FROM entries WHERE category=?1 AND id=?2",
+                    params![category, id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(encoded) = payload {
+                let mut value = serde_json::from_str(&encoded)?;
+                media::transform_limited(
+                    &mut value,
+                    &self.data.join("media"),
+                    true,
+                    &mut remaining,
+                )?;
+                result.push(value);
+            }
+        }
+        Ok(result)
+    }
     pub fn hydrate(&self, mut value: Value, revision: i64) -> Result<Value> {
         if revision != self.revision()? {
             return Err(Error::new("revision_conflict"));
@@ -374,7 +409,14 @@ impl Store {
             return Err(Error::new("invalid_input"));
         }
         let revision = self.revision()?;
+        let generation = self.generation()?;
         let offset = if let Some(cursor) = cursor {
+            let (epoch, cursor) = cursor
+                .split_once(':')
+                .ok_or_else(|| Error::new("invalid_input"))?;
+            if epoch != generation {
+                return Err(Error::new("generation_conflict"));
+            }
             let (version, offset) = cursor
                 .split_once(':')
                 .ok_or_else(|| Error::new("invalid_input"))?;
@@ -421,7 +463,7 @@ impl Store {
         }
         let next = offset + items.len();
         Ok(
-            json!({"revision":revision,"items":items,"nextCursor":if next<order.len(){Some(format!("{revision}:{next}"))}else{None}}),
+            json!({"generation":generation,"revision":revision,"items":items,"nextCursor":if next<order.len(){Some(format!("{generation}:{revision}:{next}"))}else{None}}),
         )
     }
     pub fn snapshots(&self) -> Result<Vec<String>> {
@@ -439,7 +481,7 @@ impl Store {
         {
             return Err(Error::new("permission_denied"));
         }
-        let source = Store::open(&root.path.join("snapshots").join(snapshot_id))?;
+        let source = Store::open_mode(&root.path.join("snapshots").join(snapshot_id), false)?;
         let expected = source.read()?.ok_or_else(|| Error::new("corrupt_data"))?;
         let generations = root.path.join("generations");
         reject_links(&generations)?;
@@ -465,6 +507,10 @@ impl Store {
             }
         }
         let check = Store::open(&destination)?;
+        check.connection.execute(
+            "UPDATE library_generation SET value=?1 WHERE id=1",
+            [&generation],
+        )?;
         if check.read()? != Some(expected) {
             return Err(Error::new("integrity_failed"));
         }
@@ -493,13 +539,22 @@ impl Store {
         operation: &str,
         expected_revision: i64,
     ) -> Result<i64> {
-        if !self.snapshots()?.iter().any(|name| name == snapshot_id) {
+        let snapshot = self.snapshot_contents(snapshot_id)?;
+        self.replace(operation, expected_revision, &snapshot)
+    }
+    pub fn snapshot_contents(&self, snapshot_id: &str) -> Result<Value> {
+        Self::read_snapshot_copy(&self.root.path, snapshot_id)
+    }
+    pub fn recovery_contents(path: &Path, snapshot_id: &str) -> Result<Value> {
+        let root = DataRoot::open(path)?;
+        Self::read_snapshot_copy(&root.path, snapshot_id)
+    }
+    fn read_snapshot_copy(root: &Path, snapshot_id: &str) -> Result<Value> {
+        if !snapshot_names(root)?.iter().any(|name| name == snapshot_id) {
             return Err(Error::new("permission_denied"));
         }
-        let source = Store::open(&self.root.path.join("snapshots").join(snapshot_id))?;
-        let snapshot = source.read()?.ok_or_else(|| Error::new("corrupt_data"))?;
-        drop(source);
-        self.replace(operation, expected_revision, &snapshot)
+        let source = Store::open_mode(&root.join("snapshots").join(snapshot_id), false)?;
+        source.read()?.ok_or_else(|| Error::new("corrupt_data"))
     }
     pub fn migrate(&mut self, source: &Value) -> Result<i64> {
         validate(source)?;
@@ -542,15 +597,60 @@ impl Store {
     ) -> Result<i64> {
         validate(snapshot)?;
         if self.operation(operation)?.is_some() {
-            return self.write(operation, expected_revision, snapshot);
+            return self.write_digest(operation, expected_revision, snapshot, None, &[], true);
         }
         if self.revision()? != expected_revision {
             return Err(Error::new("revision_conflict"));
         }
         self.checkpoint()?;
-        self.write(operation, expected_revision, snapshot)
+        self.replace_after_checkpoint(operation, expected_revision, snapshot, None)
+    }
+    pub fn replace_after_checkpoint(
+        &mut self,
+        operation: &str,
+        expected_revision: i64,
+        snapshot: &Value,
+        request_digest: Option<String>,
+    ) -> Result<i64> {
+        self.write_digest(
+            operation,
+            expected_revision,
+            snapshot,
+            request_digest,
+            &[],
+            true,
+        )
+    }
+    pub fn confirm_replacement(
+        &self,
+        operation: &str,
+        digest: &str,
+    ) -> Result<Option<(String, i64)>> {
+        let result: Option<(String, i64)> = self
+            .connection
+            .query_row(
+                "SELECT digest, revision FROM operations WHERE id=?1",
+                [operation],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((stored, revision)) = result else {
+            return Ok(None);
+        };
+        let (request, generation) = stored
+            .rsplit_once(':')
+            .ok_or_else(|| Error::new("duplicate_operation"))?;
+        if request != digest {
+            return Err(Error::new("duplicate_operation"));
+        }
+        self.assert_generation(generation)?;
+        Ok(Some((generation.to_owned(), revision)))
     }
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_mode(path, true)
+    }
+    // 旧恢复点必须原样可供旧版本重新使用，升级只作用于活动库或待激活的副本。
+    fn open_mode(path: &Path, writable: bool) -> Result<Self> {
         let root = DataRoot::open(path)?;
         let data = active_data(&root.path)?;
         let file = data.join("library.sqlite3");
@@ -561,7 +661,11 @@ impl Store {
         ] {
             reject_links(&data.join(suffix))?;
         }
-        let connection = Connection::open(file)?;
+        let connection = if writable {
+            Connection::open(file)?
+        } else {
+            Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?
+        };
         connection.busy_timeout(Duration::from_secs(2))?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if version > SCHEMA_VERSION {
@@ -571,6 +675,17 @@ impl Store {
             connection.pragma_query_value(None, "quick_check", |row| row.get(0))?;
         if integrity != "ok" {
             return Err(Error::new("corrupt_data"));
+        }
+        if !writable {
+            return if version == 0 {
+                Err(Error::new("corrupt_data"))
+            } else {
+                Ok(Self {
+                    connection,
+                    root,
+                    data,
+                })
+            };
         }
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
@@ -585,6 +700,9 @@ impl Store {
             }
             connection.execute_batch(include_str!("../migrations/001.sql"))?;
         }
+        if version < 2 {
+            connection.execute_batch(include_str!("../migrations/002.sql"))?;
+        }
         Ok(Self {
             connection,
             root,
@@ -597,6 +715,20 @@ impl Store {
             .query_row("SELECT revision FROM metadata WHERE id=1", [], |row| {
                 row.get(0)
             })?)
+    }
+    pub fn generation(&self) -> Result<String> {
+        Ok(self.connection.query_row(
+            "SELECT value FROM library_generation WHERE id=1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+    pub fn assert_generation(&self, expected: &str) -> Result<()> {
+        if self.generation()? == expected {
+            Ok(())
+        } else {
+            Err(Error::new("generation_conflict"))
+        }
     }
     pub fn has_legacy_migration(&self) -> Result<bool> {
         Ok(self.connection.query_row(
@@ -692,13 +824,13 @@ impl Store {
         expected_revision: i64,
         snapshot: &Value,
     ) -> Result<i64> {
-        self.write_digest(operation, expected_revision, snapshot, None)
+        self.write_digest(operation, expected_revision, snapshot, None, &[], false)
     }
     pub fn commit(
         &mut self,
         operation: &str,
         expected_revision: i64,
-        changes: Vec<crate::changes::Change>,
+        mut changes: Vec<crate::changes::Change>,
     ) -> Result<i64> {
         if changes.is_empty() || changes.len() > 100_000 {
             return Err(Error::new("invalid_input"));
@@ -723,12 +855,81 @@ impl Store {
                 Err(Error::new("duplicate_operation"))
             };
         }
-        if self.revision()? != expected_revision {
+        let current = self.revision()?;
+        if expected_revision > current || expected_revision < 0 {
             return Err(Error::new("revision_conflict"));
         }
         let mut snapshot = self.read_raw()?.ok_or_else(|| Error::new("not_ready"))?;
-        crate::changes::apply(&mut snapshot, changes)?;
-        self.write_digest(operation, expected_revision, &snapshot, Some(hash))
+        let mut actions = BTreeMap::new();
+        // 导入可在一笔提交中新增题目及收藏，学习关联须核对整批完成后的题目身份。
+        changes.sort_by_key(|change| {
+            matches!(
+                change,
+                crate::changes::Change::SetFavorite { .. } | crate::changes::Change::Answer { .. }
+            )
+        });
+        for change in changes {
+            if expected_revision < current {
+                self.check_rebase(&change, expected_revision)?;
+            }
+            if let crate::changes::Change::Answer { action } = change {
+                let digest = media::digest(&serde_json::to_vec(&action)?);
+                let previous: Option<String> = self
+                    .connection
+                    .query_row(
+                        "SELECT digest FROM study_actions WHERE id=?1",
+                        [&action.action_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(stored) = previous.as_ref().or_else(|| actions.get(&action.action_id)) {
+                    if stored != &digest {
+                        return Err(Error::new("duplicate_operation"));
+                    }
+                    continue;
+                }
+                crate::changes::apply_answer(&mut snapshot, &action, &self.connection)?;
+                actions.insert(action.action_id, digest);
+            } else {
+                crate::changes::apply(&mut snapshot, vec![change])?;
+            }
+        }
+        self.write_digest(
+            operation,
+            current,
+            &snapshot,
+            Some(hash),
+            &actions.into_iter().collect::<Vec<_>>(),
+            false,
+        )
+    }
+    fn check_rebase(&self, change: &crate::changes::Change, base: i64) -> Result<()> {
+        use crate::changes::Change;
+        let (category, key) = match change {
+            Change::PutQuestion { bank_id, question } => {
+                (format!("questions:{bank_id}"), id(question)?)
+            }
+            Change::PutBankMetadata { bank } => ("banks".to_owned(), id(bank)?),
+            Change::PutRecord { record } => ("records".to_owned(), id(record)?),
+            Change::Answer { .. }
+            | Change::SetFavorite { .. }
+            | Change::PrependRecord { .. }
+            | Change::TouchBank { .. }
+            | Change::HeaderField { .. } => return Ok(()),
+            _ => return Err(Error::new("revision_conflict")),
+        };
+        let last: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT revision FROM entry_revisions WHERE category=?1 AND id=?2",
+                params![category, key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if last.is_some_and(|revision| revision > base) {
+            return Err(Error::new("revision_conflict"));
+        }
+        Ok(())
     }
     fn write_digest(
         &mut self,
@@ -736,14 +937,32 @@ impl Store {
         expected_revision: i64,
         snapshot: &Value,
         request_digest: Option<String>,
+        actions: &[(String, String)],
+        replace_generation: bool,
     ) -> Result<i64> {
         validate(snapshot)?;
         let encoded = serde_json::to_vec(snapshot)?;
         if encoded.len() > MAX_SNAPSHOT_BYTES || operation.is_empty() || operation.len() > 256 {
             return Err(Error::new("invalid_input"));
         }
-        let hash = request_digest
-            .unwrap_or_else(|| format!("snapshot:{expected_revision}:{}", media::digest(&encoded)));
+        let hash = request_digest.unwrap_or_else(|| {
+            let kind = if replace_generation {
+                "replace"
+            } else {
+                "snapshot"
+            };
+            format!("{kind}:{expected_revision}:{}", media::digest(&encoded))
+        });
+        let restored_generation = replace_generation.then(|| uuid::Uuid::new_v4().to_string());
+        // 恢复完成即轮换代次。把结果代次与请求摘要写入同一回执，断线重试才能识别原事务。
+        let hash = if let Some(generation) = &restored_generation {
+            if let Some((_, revision)) = self.confirm_replacement(operation, &hash)? {
+                return Ok(revision);
+            }
+            format!("{hash}:{generation}")
+        } else {
+            hash
+        };
         let prior: Option<(String, i64)> = self
             .connection
             .query_row(
@@ -771,22 +990,41 @@ impl Store {
         let transaction = self
             .connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let revision = expected_revision
+            .checked_add(1)
+            .ok_or_else(|| Error::new("invalid_input"))?;
+        let update_revision = |category: &str, id: &str| -> Result<()> {
+            transaction.execute("INSERT INTO entry_revisions(category,id,revision) VALUES(?1,?2,?3) ON CONFLICT(category,id) DO UPDATE SET revision=excluded.revision",params![category,id,revision])?;
+            Ok(())
+        };
         for ((category, id), payload) in &next {
             if previous.get(&(category.clone(), id.clone())) != Some(payload) {
+                update_revision(category, id)?;
                 transaction.execute("INSERT INTO entries(category,id,payload) VALUES(?1,?2,?3) ON CONFLICT(category,id) DO UPDATE SET payload=excluded.payload", params![category,id,payload])?;
             }
         }
         for (category, id) in previous.keys() {
             if !next.contains_key(&(category.clone(), id.clone())) {
+                update_revision(category, id)?;
                 transaction.execute(
                     "DELETE FROM entries WHERE category=?1 AND id=?2",
                     params![category, id],
                 )?;
             }
         }
-        let revision = expected_revision
-            .checked_add(1)
-            .ok_or_else(|| Error::new("invalid_input"))?;
+        if let Some(generation) = restored_generation {
+            transaction.execute(
+                "UPDATE library_generation SET value=?1 WHERE id=1",
+                [generation],
+            )?;
+            transaction.execute("DELETE FROM study_actions", [])?;
+        }
+        for (id, digest) in actions {
+            transaction.execute(
+                "INSERT INTO study_actions(id,digest) VALUES(?1,?2)",
+                params![id, digest],
+            )?;
+        }
         transaction.execute(
             "UPDATE metadata SET revision=?1 WHERE id=1 AND revision=?2",
             params![revision, expected_revision],

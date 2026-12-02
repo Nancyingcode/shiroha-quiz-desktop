@@ -1,3 +1,6 @@
+use crate::windows_identity::{
+    current_user_sid, process_token, sid_string, token_information, LocalAllocation,
+};
 use crate::{
     error::{Error, Result},
     harness_process::windows::Job,
@@ -20,25 +23,20 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{
-        LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT,
-    },
+    Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Security::{
-        Authorization::{
-            ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-        },
-        CopySid, EqualSid, FreeSid, GetLengthSid, GetTokenInformation,
+        Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        CopySid, EqualSid, FreeSid, GetLengthSid,
         Isolation::{CreateAppContainerProfile, DeleteAppContainerProfile},
-        TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer, TokenUser, PSID,
-        SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES, TOKEN_APPCONTAINER_INFORMATION,
-        TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER,
+        TokenAppContainerSid, TokenCapabilities, TokenIsAppContainer, PSID, SECURITY_ATTRIBUTES,
+        SECURITY_CAPABILITIES, TOKEN_APPCONTAINER_INFORMATION,
     },
     Storage::FileSystem::{CreateDirectoryW, FILE_ATTRIBUTE_REPARSE_POINT},
     System::{
         Pipes::CreatePipe,
         Threading::{
             CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
-            InitializeProcThreadAttributeList, OpenProcessToken, ResumeThread, TerminateProcess,
+            InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
             UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
             CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
             PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -434,84 +432,6 @@ fn capability_count(token: &OwnedHandle) -> Result<u32> {
     let information = token_information(token, TokenCapabilities)?;
     // TOKEN_GROUPS 的首字段是 DWORD GroupCount；Windows 为小端，空列表也包含该字段。
     Ok(information[0] as u32)
-}
-
-fn current_user_sid() -> Result<String> {
-    // SAFETY: 当前进程伪句柄仅用于打开只读 token，不转移所有权。
-    let token = process_token(unsafe { GetCurrentProcess() })?;
-    let information = token_information(&token, TokenUser)?;
-    // SAFETY: 查询类型为 TOKEN_USER，缓冲区按机器字对齐并在调用期间存活。
-    let user = unsafe { &*information.as_ptr().cast::<TOKEN_USER>() };
-    sid_string(user.User.Sid)
-}
-
-fn process_token(process: HANDLE) -> Result<OwnedHandle> {
-    let mut raw = std::ptr::null_mut();
-    // SAFETY: process 来自有效进程句柄；仅请求查询权，输出指针可写。
-    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut raw) } == 0 {
-        return Err(Error::new(ISOLATION_ERROR));
-    }
-    // SAFETY: 成功返回新的独占 token 句柄。
-    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
-}
-
-fn token_information(token: &OwnedHandle, kind: TOKEN_INFORMATION_CLASS) -> Result<Vec<usize>> {
-    let mut required = 0;
-    // SAFETY: 零长度查询只取得所需字节数，token 在调用期间存活。
-    unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            kind,
-            std::ptr::null_mut(),
-            0,
-            &mut required,
-        )
-    };
-    if required == 0 || required > 65_536 {
-        return Err(Error::new(ISOLATION_ERROR));
-    }
-    let mut buffer = vec![0usize; (required as usize).div_ceil(size_of::<usize>())];
-    // SAFETY: 已按系统报告的大小分配并对齐，查询不会越界写入。
-    if unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            kind,
-            buffer.as_mut_ptr().cast(),
-            required,
-            &mut required,
-        )
-    } == 0
-    {
-        return Err(Error::new(ISOLATION_ERROR));
-    }
-    Ok(buffer)
-}
-
-struct LocalAllocation(*mut std::ffi::c_void);
-impl Drop for LocalAllocation {
-    fn drop(&mut self) {
-        // SAFETY: 仅包装由 Windows LocalAlloc 系列接口返回的独占分配。
-        unsafe { LocalFree(self.0) };
-    }
-}
-
-fn sid_string(sid: PSID) -> Result<String> {
-    let mut pointer = std::ptr::null_mut();
-    // SAFETY: SID 来自成功的系统调用，输出字符串由 LocalFree 负责释放。
-    if unsafe { ConvertSidToStringSidW(sid, &mut pointer) } == 0 {
-        return Err(Error::new(ISOLATION_ERROR));
-    }
-    let allocation = LocalAllocation(pointer.cast());
-    let mut length = 0;
-    // SAFETY: 系统保证返回 NUL 终止的 SID 字符串；每次读取都在该分配内。
-    while unsafe { *pointer.add(length) } != 0 {
-        length += 1;
-    }
-    // SAFETY: length 是上述终止符之前的有效 UTF-16 元素数。
-    let result = String::from_utf16(unsafe { std::slice::from_raw_parts(pointer, length) })
-        .map_err(|_| Error::new(ISOLATION_ERROR));
-    drop(allocation);
-    result
 }
 
 fn create_directory(path: &Path, owner: &str, container: &str, rights: &str) -> Result<()> {

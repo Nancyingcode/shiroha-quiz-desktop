@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { markNativeIsolation } from './native-isolation.mjs';
+import { multiWindowSmoke } from './multi-window-smoke.mjs';
 import { cleanupAfterShutdown, createSmokeControl, deadline, reportSmoke, SmokeCheckAborted, SmokeStopFailedError, SmokeUnsettledError, spawnOwned } from './smoke-control.mjs';
 import { aiSettingsCredentialSmoke, createNativeMock, nativeServiceSmoke, NativeMockStartupCleanupError } from './network-smoke.mjs';
 import { documentSmoke } from './document-smoke.mjs';
@@ -141,11 +142,15 @@ async function stopChildOnce(child) {
 
 /** @param {Runtime} runtime */
 async function stop(runtime) {
-  await stopChild(runtime.child);
   try {
-    await deadline(runtime.browser.close().catch(() => undefined), CLOSE_TIMEOUT_MS);
+    // CDP 连接只归测试所有。先完成 WebSocket 关闭握手，再让宿主退出，以免握手等到超时。
+    if (runtime.browser.isConnected()) {
+      await deadline(runtime.browser.close(), CLOSE_TIMEOUT_MS);
+    }
   } catch (error) {
-    throw new SmokeUnsettledError(error);
+    if (runtime.browser.isConnected()) { throw new SmokeUnsettledError(error); }
+  } finally {
+    await stopChild(runtime.child);
   }
 }
 
@@ -159,8 +164,10 @@ function localResource(url) {
 
 /** @param {string} executable @param {string} profile @param {number} proxyPort
  * @param {{assertActive: () => void, registerChild: (child: import('node:child_process').ChildProcess) => void}} lifecycle
+ * @param {string} [webviewProfile]
+ * @param {()=>Promise<void>} [beforeConnect]
  * @returns {Promise<Runtime>} */
-async function launch(executable, profile, proxyPort, lifecycle) {
+async function launch(executable, profile, proxyPort, lifecycle, webviewProfile = profile, beforeConnect = undefined) {
   const port = await availablePort();
   lifecycle.assertActive();
   // 官方接入方式：https://playwright.dev/docs/webview2 。环境变量仅传给测试子进程，避免复用真实 profile 或改变系统调试设置。
@@ -171,7 +178,7 @@ async function launch(executable, profile, proxyPort, lifecycle) {
     env: {
       ...process.env,
       SHIROHA_TEST_ROOT: profile,
-      WEBVIEW2_USER_DATA_FOLDER: profile,
+      WEBVIEW2_USER_DATA_FOLDER: webviewProfile,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port} --proxy-server=http://127.0.0.1:${proxyPort} --proxy-bypass-list=tauri.localhost;ipc.localhost --disable-background-networking`,
     },
   });
@@ -183,6 +190,8 @@ async function launch(executable, profile, proxyPort, lifecycle) {
   /** @type {import('playwright-core').Browser | undefined} */
   let browser;
   try {
+    // CDP 接管新页面时会暂挂其请求。先让本次冷启动的全部原生建窗完成，再安装拦截器。
+    await beforeConnect?.();
     const endpoint = `http://127.0.0.1:${port}`;
     const end = Date.now() + START_TIMEOUT_MS;
     while (true) {
@@ -1568,7 +1577,8 @@ async function trainingReviewAnalysisSmoke(page, origin) {
 async function main() {
   assert.equal(process.platform, 'win32', '此 smoke 仅支持 Windows WebView2');
   const argument = process.argv[2];
-  assert(argument && process.argv.length === 3, '用法：node apps/desktop/scripts/smoke.mjs <已构建的 exe 路径>');
+  const onlyMultiWindow = process.argv.length === 4 && process.argv[3] === '--multi-window-only';
+  assert(argument && (process.argv.length === 3 || onlyMultiWindow), '用法：node scripts/smoke.mjs <测试 exe> [--multi-window-only]');
   const executable = await realpath(path.resolve(argument));
   assert(/\.exe$/i.test(executable) && (await stat(executable)).isFile(), '参数必须是现有 EXE');
   const tempRoot = await realpath(tmpdir());
@@ -1611,9 +1621,9 @@ async function main() {
     settleTimeoutMs: START_TIMEOUT_MS + (2 * CLOSE_TIMEOUT_MS) + 5_000,
     stopChild,
   });
-  const launchOwned = (/** @type {string} */ file, /** @type {string} */ data, /** @type {number} */ port) => control.launch(
+  const launchOwned = (/** @type {string} */ file, /** @type {string} */ data, /** @type {number} */ port, webviewProfile = data, /** @type {(()=>Promise<void>)|undefined} */ beforeConnect = undefined) => control.launch(
     async (lifecycle) => {
-      try { return await launch(file, data, port, lifecycle); } catch (error) {
+      try { return await launch(file, data, port, lifecycle, webviewProfile, beforeConnect); } catch (error) {
         if (error instanceof SmokeLaunchCleanupError) { launchCleanupFailure = error; }
         throw error;
       }
@@ -1650,6 +1660,73 @@ async function main() {
   };
   try {
     const proxyPort = await listen(proxy);
+    if (onlyMultiWindow) {
+      await check('首窗未就绪时连续启动三次', async () => {
+        // writer.lock 确认首进程已当选宿主，此时首窗和共享服务仍可能尚未就绪。
+        const followers = async () => {
+          const end = Date.now() + START_TIMEOUT_MS;
+          while (!await stat(path.join(profile, 'writer.lock')).then(() => true, () => false)) {
+            assert(Date.now() < end, '宿主选主未就绪'); await delay(20);
+          }
+          const forward = () => control.launch((lifecycle) => new Promise((resolve, reject) => {
+            const child = spawnOwned(lifecycle, executable, [], {
+              cwd: path.dirname(executable),
+              windowsHide: true,
+              stdio: 'ignore',
+              env: {
+                ...process.env,
+                SHIROHA_TEST_ROOT: profile,
+                WEBVIEW2_USER_DATA_FOLDER: profile,
+                WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--proxy-server=http://127.0.0.1:${proxyPort} --disable-background-networking`,
+              },
+            });
+            child.once('error', reject);
+            child.once('exit', (code) => {
+              if (code === 0) { resolve(undefined); } else { reject(new Error(`重复启动失败 ${code}`)); }
+            });
+          }));
+          await Promise.all([forward(), forward()]);
+        };
+        runtime = await launchOwned(executable, profile, proxyPort, profile, followers);
+        return { launches: 3 };
+      });
+      assert(runtime);
+      await multiWindowSmoke(runtime.page.context(), check, networkMock);
+      await stop(runtime);
+      runtime = undefined;
+      await check('宿主异常终止后重新开窗并读取已确认的提交', async () => {
+        runtime = await launchOwned(executable, profile, proxyPort);
+        const active = runtime;
+        const receipt = await active.page.evaluate(async () => {
+          const host = Reflect.get(globalThis, 'ShirohaDesktopHost');
+          const { revision, generation } = await host.invoke('local_initialize');
+          return host.invoke('local_commit', {
+            expectedRevision: revision,
+            expectedGeneration: generation,
+            operationId: 'shutdown-fixture',
+            changes: [{ kind: 'header_field', path: ['settings', 'shutdownFixture'], before: [], after: ['confirmed'] }],
+          });
+        });
+        const exited = new Promise((resolve) => {
+          active.child.once('exit', resolve);
+        });
+        // 只终止刚才提交测试记录的子进程，跳过正常关窗清理以验证系统锁回收。
+        assert(active.child.kill('SIGKILL'));
+        await deadline(exited, CLOSE_TIMEOUT_MS);
+        await stop(active);
+        runtime = await launchOwned(executable, profile, proxyPort);
+        const reopened = await runtime.page.evaluate(async () => {
+          const host = Reflect.get(globalThis, 'ShirohaDesktopHost');
+          const version = await host.invoke('local_query', { query: { kind: 'version' } });
+          const snapshot = await host.invoke('local_read');
+          return { ...version, marker: snapshot.settings.shutdownFixture };
+        });
+        assert.equal(reopened.marker, 'confirmed');
+        assert.equal(reopened.generation, receipt.generation);
+        assert.equal(reopened.revision, receipt.revision);
+      });
+      return;
+    }
     runtime = await launchOwned(executable, profile, proxyPort);
     const { page } = runtime;
     await check('原生 AI、WebDAV、凭据保存与取消撤销', async () => {
@@ -1671,7 +1748,7 @@ async function main() {
       for (const [command, args] of /** @type {Array<[string,Record<string,unknown>]>} */ ([
         ['unknown_native_command', {}], ['plugin:fs|read_text_file', { path: 'C:/outside' }],
         ['local_file', { request: { kind: 'read', token: 'forged', offset: 0 } }],
-        ['local_write', { snapshot: { schemaVersion: 999 }, operationId: 'invalid', expectedRevision: 0 }],
+        ['local_write', { snapshot: { schemaVersion: 999 }, operationId: 'invalid', expectedRevision: 0, expectedGeneration: (/** @type {{generation:string}} */ (await host.invoke('local_query', { query: { kind: 'version' } }))).generation }],
       ])) {
         let rejected = false; try { await host.invoke(command, args); } catch { rejected = true; }
         if (!rejected) { throw new Error('未拒绝非法调用'); }
@@ -1883,15 +1960,16 @@ async function main() {
       await host.invoke('harness_control', { request: { kind: 'inspect' } });
       if (!(await harnessStatus()).ready) { throw new Error('恢复后主动检测不能重新启用隔离订阅'); }
       const before = await host.invoke('local_read');
-      const state = /** @type {{revision:number}} */ (await host.invoke('local_initialize'));
+      const state = /** @type {import('../../web/platform/runtime.d.ts').LibraryVersion} */ (await host.invoke('local_query', { query: { kind: 'version' } }));
       const checkpoint = /** @type {{snapshotId:string}} */ (await host.invoke('local_checkpoint'));
       const empty = { schemaVersion: 1, banks: [], activeBankId: '', wrongBook: {}, favorites: {}, records: [], settings: {}, crossPlatformMeta: {} };
-      const replaced = /** @type {{revision:number}} */ (await host.invoke('local_replace', { snapshot: empty, operationId: 'smoke-replace', expectedRevision: state.revision }));
+      const replaced = /** @type {import('../../web/platform/runtime.d.ts').LibraryVersion} */ (await host.invoke('local_replace', { snapshot: empty, operationId: 'smoke-replace', expectedRevision: state.revision, expectedGeneration: state.generation }));
+      if (replaced.generation === state.generation) { throw new Error('覆盖恢复未切换数据代次'); }
       const result = /** @type {{banks:unknown[]}} */ (await host.invoke('local_read'));
       if (result.banks.length) { throw new Error('覆盖未提交'); }
       if ((await harnessStatus()).ready) { throw new Error('覆盖数据未要求重新检测 Harness'); }
       await host.invoke('harness_control', { request: { kind: 'inspect' } });
-      await host.invoke('local_query', { query: { kind: 'restore', snapshot_id: checkpoint.snapshotId, operation_id: 'smoke-restore', expected_revision: replaced.revision } });
+      await host.invoke('local_query', { query: { kind: 'restore', snapshot_id: checkpoint.snapshotId, operation_id: 'smoke-restore', expected_revision: replaced.revision, expected_generation: replaced.generation } });
       if (JSON.stringify(await host.invoke('local_read')) !== JSON.stringify(before)) { throw new Error('恢复内容不一致'); }
       if ((await harnessStatus()).ready) { throw new Error('恢复点恢复未要求重新检测 Harness'); }
       return { restored: true, snapshotRetained: true, harnessRequiresInspect: true };
@@ -1919,17 +1997,19 @@ async function main() {
     await stop(runtime); runtime = undefined;
     const migrationProfile = await mkdtemp(path.join(tempRoot, PROFILE_PREFIX));
     profiles.push(migrationProfile); await markNativeIsolation(migrationProfile);
+    // 旧原型的 WebView 数据先于原生数据库存在，首次启动迁移目标时不得先生成默认题库。
+    runtime = await launchOwned(executable, profile, proxyPort, migrationProfile);
+    await runtime.page.evaluate(() => {
+      const snapshot = { schemaVersion: 1, banks: [{ id: 'legacy-bank', name: '阶段C迁移样本', questions: [{ id: 'legacy-q', type: 'single', question: '迁移题目', options: [], answer: [], extension: { preserved: true } }] }], activeBankId: 'legacy-bank', wrongBook: {}, favorites: {}, records: [], settings: {}, crossPlatformMeta: {} };
+      localStorage.setItem('shiroha_quiz_state_v28_4_c1', JSON.stringify(snapshot));
+      localStorage.setItem('shiroha_webdav_config_local_v378', JSON.stringify({ endpoint: 'https://fixture.invalid', username: 'fixture', remoteDir: 'backup', rememberPassword: true }));
+      localStorage.setItem('shiroha_webdav_password_local_v378', 'fake-migration-password');
+      localStorage.setItem('unknown-legacy-key', 'preserve');
+    });
+    await stop(runtime); runtime = undefined;
     runtime = await launchOwned(executable, migrationProfile, proxyPort);
     const migrated = runtime;
     await check('C7/D2 同来源旧原型与凭据联合迁移', async () => {
-      await migrated.page.evaluate(() => {
-        const snapshot = { schemaVersion: 1, banks: [{ id: 'legacy-bank', name: '阶段C迁移样本', questions: [{ id: 'legacy-q', type: 'single', question: '迁移题目', options: [], answer: [], extension: { preserved: true } }] }], activeBankId: 'legacy-bank', wrongBook: {}, favorites: {}, records: [], settings: {}, crossPlatformMeta: {} };
-        localStorage.setItem('shiroha_quiz_state_v28_4_c1', JSON.stringify(snapshot));
-        localStorage.setItem('shiroha_webdav_config_local_v378', JSON.stringify({ endpoint: 'https://fixture.invalid', username: 'fixture', remoteDir: 'backup', rememberPassword: true }));
-        localStorage.setItem('shiroha_webdav_password_local_v378', 'fake-migration-password');
-        localStorage.setItem('unknown-legacy-key', 'preserve');
-      });
-      await migrated.page.reload();
       await migrated.page.getByText('确认迁移旧原型数据', { exact: true }).waitFor();
       await migrated.page.getByText('确认迁移旧原型数据', { exact: true }).click();
       await migrated.page.locator('#app-dialog [data-dialog-accept]').click();
@@ -1959,12 +2039,12 @@ async function main() {
     await check('C8 题库分页、按需正文与完整导出', async () => {
       await migratedRestart.page.evaluate(async () => {
         const host = (/** @type {NativeTestWindow} */(window)).ShirohaDesktopHost;if (!host) { throw new Error('bridge'); }
-        const current = /** @type {{revision:number}} */ (await host.invoke('local_initialize'));
+        const current = /** @type {import('../../web/platform/runtime.d.ts').LibraryVersion} */ (await host.invoke('local_query', { query: { kind: 'version' } }));
         const banks = ['lazy-a', 'lazy-b'].map((id) => ({ id, name: id, groupName: 'C8', questions: Array.from({ length: 65 }, (_, i) => ({ id: `q${i}`, number: i + 1, type: 'single', question: `${id} 正文 ${i}`, options: [{ key: 'A', text: '正确' }, { key: 'B', text: '错误' }], answer: ['A'], extension: { preserved: true } })) }));
         Object.assign(banks[0].questions[0], { category: '较长的分类名称：综合基础知识', score: 12.5 });
         const oldRecord = { id: 'old-record', mode: 'practice', name: '历史记录', bankName: '已删除题库', date: '2026-10-23T00:00:00Z', total: 1, answered: 1, correct: 0, wrong: 1, accuracy: 0, duration: 1, details: [{ question: '已删除题目的历史正文', type: 'single', chosen: ['B'], answer: ['A'], correct: false }] };
         const records = [oldRecord, { ...oldRecord, id: 'delete-record', name: '待删除历史', date: '2026-10-22T00:00:00Z' }];
-        await host.invoke('local_replace', { operationId: 'lazy-fixture', expectedRevision: current.revision, snapshot: { schemaVersion: 1, banks, activeBankId: 'lazy-a', wrongBook: {}, favorites: { 'lazy-a': ['q64', 'q0'] }, records, settings: {}, crossPlatformMeta: {} } });
+        await host.invoke('local_replace', { operationId: 'lazy-fixture', expectedRevision: current.revision, expectedGeneration: current.generation, snapshot: { schemaVersion: 1, banks, activeBankId: 'lazy-a', wrongBook: {}, favorites: { 'lazy-a': ['q64', 'q0'] }, records, settings: {}, crossPlatformMeta: {} } });
       });
       await migratedRestart.page.addInitScript(() => {
         const calls = /** @type {string[]} */ ([]);
@@ -2310,8 +2390,8 @@ async function main() {
     await check('本地文件、导入页和 WebDAV 恢复真实导出数据并重载', () => (
       backupRestorePathsSmoke(importedRecovery.page, readNativeSnapshot)
     ));
-    await check('恢复缺图和原生读取、检查点、写入故障保全，重试保存到 SQLite', () => (
-      backupRestoreFailuresSmoke(importedRecovery.page, readNativeSnapshot)
+    await check('恢复缺图和原生预检、检查点、写入故障保全，重试保存到 SQLite', () => (
+      backupRestoreFailuresSmoke(importedRecovery.page, readNativeSnapshot, migrationProfile)
     ));
     await check('设置页正常恢复点等待保存队列再切换并重载', () => (
       normalRecoveryPointSmoke(importedRecovery.page, readNativeSnapshot)
@@ -2407,6 +2487,7 @@ async function main() {
       assert.deepEqual(blocked, []);
       return { ...result, localeRetainedAfterRestart: true, remoteRequests: blocked.length };
     });
+    if (runtime) { await stop(runtime); runtime = undefined; }
   } catch (error) {
     if (!(error instanceof SmokeCheckAborted)) { checks.push({ name: '启动或运行', ok: false, error: errorText(error) }); }
   } finally {
@@ -2415,9 +2496,9 @@ async function main() {
       forceExit = error instanceof SmokeUnsettledError || error instanceof SmokeStopFailedError;
     }
     process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt);
+    const ok = checks.length > 0 && checks.every((result) => result.ok);
+    await reportSmoke({ ok, executable, checks }, forceExit);
   }
-  const ok = checks.length > 0 && checks.every((result) => result.ok);
-  await reportSmoke({ ok, executable, checks }, forceExit);
 }
 
 await main().catch(async (error) => {

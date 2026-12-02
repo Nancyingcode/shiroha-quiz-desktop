@@ -118,6 +118,14 @@ impl Login {
     }
 
     pub(super) fn start_remembered(&self, revision: u64, remember: bool) -> Result<Attempt> {
+        self.start_remembered_for(revision, remember, None)
+    }
+    pub(super) fn start_remembered_for(
+        &self,
+        revision: u64,
+        remember: bool,
+        owner: Option<&str>,
+    ) -> Result<Attempt> {
         let mut state = self.inner.lock().map_err(|_| unavailable())?;
         if state.revision != revision {
             return Err(Error::new("codebuddy_login_stale"));
@@ -129,6 +137,7 @@ impl Login {
             return Err(Error::new("codebuddy_login_busy"));
         }
         state.clear(Phase::Authenticating)?;
+        state.owner = owner.map(str::to_owned);
         state.remember_login = remember;
         let cancel = Arc::new(AtomicBool::new(false));
         state.cancel = Some(cancel.clone());

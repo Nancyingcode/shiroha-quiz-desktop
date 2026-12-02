@@ -22,6 +22,171 @@ fn snapshot() -> Value {
 }
 
 #[test]
+fn independent_windows_merge_answers_and_reject_stale_question_edits() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    let original = snapshot();
+    store.write("initial", 0, &original).unwrap();
+    let edit = |id: &str, text: &str| {
+        let mut q = original["banks"][0]["questions"][0].clone();
+        q["question"] = json!(text);
+        serde_json::from_value(json!({"kind":"put_question","bank_id":id,"question":q})).unwrap()
+    };
+    store.commit("first", 1, vec![edit("a", "one")]).unwrap();
+    store.commit("second", 1, vec![edit("b", "two")]).unwrap();
+    assert!(store
+        .commit("overlap", 1, vec![edit("a", "obsolete")])
+        .is_err());
+    let answer = |id: &str| {
+        serde_json::from_value(json!({"kind":"answer","action":{"actionId":id,"bankId":"a","questionId":"q","correct":false,"answer":["B"],"timestamp":1700000000000_i64}})).unwrap()
+    };
+    let record = |id: &str| {
+        serde_json::from_value(json!({"kind":"prepend_record","record":{"id":id}})).unwrap()
+    };
+    store
+        .commit("save-a", 1, vec![answer("action-a"), record("round-a")])
+        .unwrap();
+    store
+        .commit("save-b", 1, vec![answer("action-b"), record("round-b")])
+        .unwrap();
+    store
+        .commit("retry-a", 1, vec![answer("action-a"), record("round-a")])
+        .unwrap();
+    let result = store.read().unwrap().unwrap();
+    assert_eq!(result["wrongBook"]["a"][0]["wrongCount"], 2);
+    assert_eq!(result["records"].as_array().unwrap().len(), 3);
+    let generation = store.generation().unwrap();
+    store
+        .replace("replace", store.revision().unwrap(), &original)
+        .unwrap();
+    assert!(store.assert_generation(&generation).is_err());
+}
+
+#[test]
+fn lost_replacement_response_is_bound_to_page_request_and_resulting_generation() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    let original = snapshot();
+    store.write("seed", 0, &original).unwrap();
+    let digest = "restore:fixture-request-hash";
+    store
+        .replace_after_checkpoint("page-a:op", 1, &original, Some(digest.into()))
+        .unwrap();
+    let generation = store.generation().unwrap();
+    drop(store);
+    let mut store = Store::open(&f.0).unwrap();
+    assert_eq!(
+        store.confirm_replacement("page-a:op", digest).unwrap(),
+        Some((generation, 2))
+    );
+    assert_eq!(
+        store.confirm_replacement("page-b:op", digest).unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .confirm_replacement("page-a:op", "other-source")
+            .unwrap_err()
+            .code,
+        "duplicate_operation"
+    );
+    store.replace("next", 2, &original).unwrap();
+    assert_eq!(
+        store
+            .confirm_replacement("page-a:op", digest)
+            .unwrap_err()
+            .code,
+        "generation_conflict"
+    );
+}
+
+#[test]
+fn v1_recovery_copy_is_read_without_upgrading_its_database() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    store.write("first", 0, &snapshot()).unwrap();
+    let copy = store.checkpoint().unwrap();
+    let database = copy.join("library.sqlite3");
+    let db = rusqlite::Connection::open(&database).unwrap();
+    db.execute_batch("DROP TABLE library_generation; DROP TABLE entry_revisions; DROP TABLE study_actions; PRAGMA user_version=1;").unwrap();
+    drop(db);
+    let name = copy.file_name().unwrap().to_str().unwrap();
+    assert_eq!(store.snapshot_contents(name).unwrap(), snapshot());
+    let db = rusqlite::Connection::open(&database).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+            .unwrap(),
+        1
+    );
+    drop(db);
+    let old = store.generation().unwrap();
+    drop(store);
+    Store::recover(&f.0, name).unwrap();
+    let recovered = Store::open(&f.0).unwrap();
+    assert_ne!(old, recovered.generation().unwrap());
+    assert_eq!(recovered.read().unwrap(), Some(snapshot()));
+}
+
+#[test]
+fn concurrent_favorites_and_answers_follow_stable_targets_and_commit_order() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    let initial = snapshot();
+    store.write("first", 0, &initial).unwrap();
+    let favorite = |bank: &str, enabled: bool| {
+        serde_json::from_value(json!({
+        "kind":"set_favorite","bank_id":bank,"question_id":"q","enabled":enabled,"metadata":{"favoritedAt":7}
+    })).unwrap()
+    };
+    store
+        .commit("both", 1, vec![favorite("a", true), favorite("b", true)])
+        .unwrap();
+    store
+        .commit("duplicate", 1, vec![favorite("a", true)])
+        .unwrap();
+    store
+        .commit("cancel", 1, vec![favorite("b", false)])
+        .unwrap();
+    let answer = |id: &str, correct: bool| {
+        serde_json::from_value(json!({
+        "kind":"answer","action":{"bankId":"a","questionId":"q","actionId":id,"answer":["B"],"correct":correct,"timestamp":1700000000000_i64}
+    })).unwrap()
+    };
+    store
+        .commit("right-before-wrong", 1, vec![answer("0", true)])
+        .unwrap();
+    for (id, correct) in [("1", false), ("2", true), ("3", true)] {
+        store.commit(id, 1, vec![answer(id, correct)]).unwrap();
+    }
+    let current = store.read().unwrap().unwrap();
+    assert_eq!(current["favorites"], json!({"a":["q"],"b":[]}));
+    assert_eq!(
+        current["crossPlatformMeta"]["favoriteQuestions"]["a"]["q"]["favoritedAt"],
+        7
+    );
+    assert_eq!(current["wrongBook"]["a"][0]["wrongCount"], 1);
+    assert_eq!(current["wrongBook"]["a"][0]["rightCount"], 2);
+    assert_eq!(current["wrongBook"]["a"][0]["status"], "已掌握");
+    assert_eq!(
+        current["wrongBook"]["a"][0]["nextReviewAt"],
+        "2023-11-17T22:13:20.000Z"
+    );
+    let revision = store.revision().unwrap();
+    assert!(store
+        .commit("reused-action", 1, vec![answer("1", true)])
+        .is_err());
+    assert_eq!(store.revision().unwrap(), revision);
+    assert!(store
+        .commit(
+            "obsolete-header",
+            1,
+            vec![serde_json::from_value(json!({"kind":"put_header","header":{}})).unwrap()]
+        )
+        .is_err());
+    assert_eq!(store.read().unwrap().unwrap(), current);
+}
+
+#[test]
 fn corrupt_database_recovery_switches_only_after_validation_and_keeps_original() {
     let f = Fixture::new();
     let mut store = Store::open(&f.0).unwrap();

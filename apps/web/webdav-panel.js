@@ -10,6 +10,7 @@
     platform,
     storeWebdavConfigV378,
     clearWebdavStorageV378,
+    formSaved,
     loadNativeAll,
     getState,
     buildBackupPayloadV23,
@@ -253,6 +254,7 @@
         }
 
         setWebdavStatusV378(i18n.text('dav.saved'), 'ok');
+        formSaved?.();
         toast('WebDAV 配置已保存。', 'ok');
       } catch (error) {
         setWebdavStatusV378(error.message, 'danger');
@@ -266,6 +268,8 @@
         if (cleared === false) {
           return;
         }
+
+        formSaved?.();
       } catch (error) {
         // 清除失败应保留适配器返回的错误详情以便重试。
         setWebdavStatusV378(i18n.text('dav.clearFailed', { detail: String(error.message) }), 'warn');
@@ -386,10 +390,17 @@
 
     // 先上传完整备份，再尝试更新索引和刷新列表；索引失败仍保留已上传文件。
     async function uploadWebdavBackupV378() {
-      if (!await loadNativeAll()) { return; }
+      let snapshot;
+      if (platform.storage?.exportSnapshot) {
+        snapshot = await platform.storage.exportSnapshot();
+      } else if (await loadNativeAll()) {
+        snapshot = getState();
+      }
+
+      if (!snapshot) { return; }
 
       const config = webdavConfigFromFormV378(); const password = webdavPasswordFromFormV378();
-      let text;try { text = JSON.stringify(buildBackupPayloadV23(getState().banks || [], 'all_data', true)); } catch (error) {
+      let text;try { text = JSON.stringify(buildBackupPayloadV23(snapshot.banks || [], 'all_data', true, snapshot)); } catch (error) {
         if (typeof isStringTooLargeErrorV376 === 'function' && isStringTooLargeErrorV376(error)) { throw webdavErrorV378('当前完整备份过大，浏览器无法生成上传文本。请先减少大图片或拆分题库。', { code: 'payload_too_large' }); }
 
         throw error;
@@ -398,7 +409,7 @@
       const bytes = new TextEncoder().encode(text); const sha = await sha256HexV378(bytes); const fileName = `shiroha-web-backup-${webdavTimestampV378()}-${sha.slice(0, 8)}.json`; const remoteDir = normalizeWebdavRemoteDirV378(config.remoteDir);
       await ensureWebdavDirectoryV378(config, password);
       const fileResponse = await webdavRequestV378(config, password, `${remoteDir}/${fileName}`, { method: 'PUT', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: bytes, timeoutMs: 120000, acceptStatuses: [200, 201, 204] });
-      const questionCount = (getState().banks || []).reduce((n, b) => n + (b.questions || []).length, 0); const manifest = { kind: 'shiroha_quiz_webdav_latest', version: 1, app: 'Shiroha Quiz', appVersion: APP_VERSION, updatedAt: now(), fileName, sha256: sha, sizeBytes: bytes.byteLength, bankCount: (getState().banks || []).length, questionCount };
+      const questionCount = (snapshot.banks || []).reduce((n, b) => n + (b.questions || []).length, 0); const manifest = { kind: 'shiroha_quiz_webdav_latest', version: 1, app: 'Shiroha Quiz', appVersion: APP_VERSION, updatedAt: now(), fileName, sha256: sha, sizeBytes: bytes.byteLength, bankCount: (snapshot.banks || []).length, questionCount };
       let manifestWarning = '';try { await webdavRequestV378(config, password, `${remoteDir}/latest.json`, { method: 'PUT', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body: JSON.stringify(manifest), acceptStatuses: [200, 201, 204] }); } catch (error) { manifestWarning = i18n.text('dav.latestWarn');setWebdavDiagnosticV378(i18n.text('dav.updateLatest'), error); }
 
       const saved = { ...config, lastUploadAt: manifest.updatedAt, lastUploadFile: fileName, lastUploadSize: bytes.byteLength, lastUploadSha: sha };

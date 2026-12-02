@@ -5,6 +5,27 @@ const test = require('node:test');
 const vm = require('node:vm');
 const { runWebScripts } = require('./source-tools.cjs');
 
+test('本窗关闭和整库恢复共用导入草稿状态，已入库预览保留后可继续编辑', async () => {
+  const source = { value: '' };
+  const draft = { questions: [] };
+  const context = vm.createContext({ ShirohaDesktopHost: {} });
+  runWebScripts(context, ['import-preview.js']);
+  const persistence = context.ShirohaImportPreview.createPersistence({
+    draft, select: (id) => (id === '#import-text' ? source : null), actions: {},
+  });
+  assert.equal(persistence.hasPending(), false);
+  source.value = '未解析的文件内容';
+  assert.equal(persistence.hasPending(), true);
+  draft.questions.push({ question: '已识别题干' });
+  await persistence.imported();
+  assert.equal(persistence.hasPending(), false);
+  source.value = '另一次粘贴';
+  assert.equal(persistence.hasPending(), true);
+  source.value = '未解析的文件内容';
+  draft.questions[0].question = '修改了题干';
+  assert.equal(persistence.hasPending(), true);
+});
+
 function fixture({
   readPdf = async () => {
     throw new Error('损坏');

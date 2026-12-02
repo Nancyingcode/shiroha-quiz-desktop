@@ -9,7 +9,7 @@ const localeScripts = await Promise.all(['i18n-messages.js', 'i18n.js'].map((nam
   readFile(new URL(`../../web/ui/${name}`, import.meta.url), 'utf8')
 )));
 
-/** @typedef {{button?: number, detail?: number, preventDefault?: () => void}} EventInput */
+/** @typedef {{button?: number, detail?: number, key?:string, ctrlKey?:boolean, repeat?:boolean, preventDefault?: () => void}} EventInput */
 class Element {
   hidden = true;
   disabled = true;
@@ -50,7 +50,7 @@ class Element {
 
 function fixture() {
   const elements = new Map([
-    'titlebar', 'window-drag', 'window-status', 'window-minimize', 'window-maximize', 'window-close',
+    'titlebar', 'window-drag', 'window-status', 'window-new', 'window-minimize', 'window-maximize', 'window-close',
   ].map((name) => [`desktop-${name}`, new Element()]));
   /** @param {string} name */
   const get = (name) => {
@@ -78,6 +78,9 @@ function fixture() {
   }
   let maximized = false;
   const api = {
+    newWindow: async () => {
+      calls.push('new');
+    },
     minimize: async () => {
       calls.push('minimize');
     },
@@ -93,10 +96,11 @@ function fixture() {
     },
   };
   /** @type {string[]} */ const events = [];
+  const keyboard = new Element();
   const host = {
     ShirohaDesktopHost: { window: api },
     ResizeObserver,
-    addEventListener() {},
+    addEventListener: keyboard.addEventListener.bind(keyboard),
     dispatchEvent: (/** @type {Event} */ event) => {
       events.push(event.type); return true;
     },
@@ -119,8 +123,25 @@ function fixture() {
       vm.runInContext(script, context);
     }
   };
-  return { get, calls, events, api, start, host, label, properties, observed, resize: () => resize() };
+  return { get, calls, events, api, start, host, keyboard, label, properties, observed, resize: () => resize() };
 }
+
+test('button and Ctrl+N each open one independent window', async () => {
+  const f = fixture(); f.start(); await setImmediate();
+  f.get('window-new').emit('click'); await setImmediate();
+  let handled = false;
+  f.keyboard.emit('keydown', {
+    key: 'n',
+    ctrlKey: true,
+    preventDefault() {
+      handled = true;
+    },
+  });
+  await setImmediate();
+  f.keyboard.emit('keydown', { key: 'n', ctrlKey: true, repeat: true });
+  assert.deepEqual(f.calls, ['new', 'new']);
+  assert.equal(handled, true);
+});
 
 test('navigation toggle follows the title text when its measured width changes', () => {
   const f = fixture(); f.start();

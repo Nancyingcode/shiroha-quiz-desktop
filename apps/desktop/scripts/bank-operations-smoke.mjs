@@ -60,8 +60,8 @@ export async function replaceFixture(page, snapshot) {
   await page.evaluate(async ({ json, operationId }) => {
     const host = (/** @type {TestGlobal} */ (globalThis)).ShirohaDesktopHost;
     if (!host) { throw new Error('本地桥接缺失'); }
-    const { revision } = /** @type {{revision: number}} */ (await host.invoke('local_initialize'));
-    await host.invoke('local_replace', { operationId, expectedRevision: revision, snapshot: JSON.parse(json) });
+    const { revision, generation } = /** @type {import('../../web/platform/runtime.d.ts').LibraryVersion} */ (await host.invoke('local_query', { query: { kind: 'version' } }));
+    await host.invoke('local_replace', { operationId, expectedRevision: revision, expectedGeneration: generation, snapshot: JSON.parse(json) });
   }, { json: JSON.stringify(snapshot), operationId: randomUUID() });
 }
 
@@ -144,7 +144,9 @@ async function captureExportFiles(page) {
     // 测试宿主替代交互式保存授权，接收真实桌面适配器输出的文件名与分块字节。
     host.invoke = (command, args) => {
       const query = /** @type {ExportQuery | undefined} */ (args?.query);
-      if (command === 'local_query' && query && ['details', 'hydrate'].includes(query.kind)) {
+      if (command === 'local_read') {
+        queries.push({ kind: 'snapshot' });
+      } else if (command === 'local_query' && query && ['details', 'hydrate'].includes(query.kind)) {
         const {
           kind,
           collection,
@@ -674,14 +676,6 @@ export async function bankExportChangesSmoke(page, readSnapshot) {
   return { failedReads: 1, cancelledAfterChange: 2, exports: 0, switchWrites: 1 };
 }
 
-/** @param {ExportQuery[]} queries @param {Snapshot} snapshot */
-function assertFullBackupReads(queries, snapshot) {
-  assert.deepEqual(queries.filter((query) => query.kind === 'details'), [
-    ...snapshot.banks.map((bank) => exportBankQuery(bank)), exportRecordQuery(snapshot),
-  ]);
-  assert.equal(queries.filter((query) => query.kind === 'hydrate').length, 2);
-}
-
 /** @param {Page} page @param {number[]} bytes */
 function readExportedZip(page, bytes) {
   return page.evaluate(async (content) => {
@@ -709,7 +703,7 @@ export async function fullBackupExportSmoke(page, readSnapshot) {
   await captureExportFiles(page);
   const json = await exportFile(page, page.locator('#export-all-btn'));
   assert.match(json.name, /^shiroha-quiz-all-data-\d{4}-\d{2}-\d{2}\.json$/);
-  assertFullBackupReads(json.queries, before);
+  assert.deepEqual(json.queries, [{ kind: 'snapshot' }]);
   const full = JSON.parse(Buffer.from(json.bytes).toString('utf8'));
   assert.equal(full.exportType, 'all_data');
   assert.equal(full.banks.length, before.banks.length);
@@ -724,7 +718,7 @@ export async function fullBackupExportSmoke(page, readSnapshot) {
   await captureExportFiles(page);
   const zip = await exportFile(page, page.locator('#settings-export-native-backup-v611'));
   assert.match(zip.name, /^shiroha-quiz-native-backup-\d{4}-\d{2}-\d{2}\.zip$/);
-  assertFullBackupReads(zip.queries, before);
+  assert.deepEqual(zip.queries, [{ kind: 'snapshot' }]);
   const archive = await readExportedZip(page, zip.bytes);
   assert.equal(archive.payload.kind, 'shiroha_quiz_web_native_backup');
   assert.equal(archive.payload.version, 3);
@@ -758,7 +752,7 @@ export async function fullBackupExportSmoke(page, readSnapshot) {
   assert.deepEqual(copied.records, full.records);
   assert.deepEqual(copied.settings, full.settings);
   const { queries, files } = await exportCapture(page);
-  assertFullBackupReads(queries, before);
+  assert.deepEqual(queries, [{ kind: 'snapshot' }]);
   assert.equal(files.length, 0);
   assert.equal(await localRevision(page), revision);
   assert.deepEqual(await readAfterReload(page, readSnapshot), before);

@@ -24,7 +24,7 @@
       "decorations": false
     }],
     "security": {
-      "capabilities": [{ "identifier": "prototype", "windows": ["main"], "permissions": [
+      "capabilities": [{ "identifier": "prototype", "windows": ["main", "quiz-*"], "permissions": [
         "allow-local-initialize",
         "allow-local-read",
         "allow-local-write",
@@ -34,15 +34,11 @@
         "allow-local-replace",
         "allow-local-file",
         "allow-local-task", "allow-local-query", "allow-local-commit",
+        "allow-local-page", "allow-window-action", "allow-window-coordination",
         "allow-service-credential", "allow-service-request",
         "allow-harness-control", "allow-harness-execute",
         "allow-codebuddy-control",
-        "core:event:allow-listen", "core:event:allow-unlisten",
-        "core:window:allow-start-dragging",
-        "core:window:allow-minimize",
-        "core:window:allow-toggle-maximize",
-        "core:window:allow-is-maximized",
-        "core:window:allow-close", "core:window:allow-destroy"
+        "core:event:allow-listen", "core:event:allow-unlisten"
       ] }],
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http: https:; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
     }

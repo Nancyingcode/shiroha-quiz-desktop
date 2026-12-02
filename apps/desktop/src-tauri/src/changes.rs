@@ -2,9 +2,46 @@ use crate::error::{Error, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod concurrent;
+pub(crate) use concurrent::apply_answer;
+use concurrent::{apply_field, favorite, prepend_record, touch_bank};
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Answer {
+    pub action_id: String,
+    bank_id: String,
+    question_id: String,
+    correct: bool,
+    answer: Vec<String>,
+    timestamp: i64,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
+    StrictRevision,
+    Answer {
+        action: Answer,
+    },
+    SetFavorite {
+        bank_id: String,
+        question_id: String,
+        enabled: bool,
+        metadata: Option<Value>,
+    },
+    PrependRecord {
+        record: Value,
+    },
+    HeaderField {
+        path: Vec<String>,
+        before: Vec<Value>,
+        after: Vec<Value>,
+    },
+    TouchBank {
+        bank_id: String,
+        updated_at: Value,
+    },
     PutBank {
         bank: Value,
     },
@@ -81,6 +118,24 @@ fn order(items: &mut Vec<Value>, ids: &[String]) -> Result<()> {
 pub fn apply(snapshot: &mut Value, changes: Vec<Change>) -> Result<()> {
     for change in changes {
         match change {
+            Change::StrictRevision => {}
+            Change::Answer { .. } => return Err(Error::new("invalid_input")),
+            Change::SetFavorite {
+                bank_id,
+                question_id,
+                enabled,
+                metadata,
+            } => favorite(snapshot, &bank_id, &question_id, enabled, metadata)?,
+            Change::PrependRecord { record } => prepend_record(snapshot, record)?,
+            Change::HeaderField {
+                path,
+                before,
+                after,
+            } => apply_field(snapshot, &path, &before, after)?,
+            Change::TouchBank {
+                bank_id,
+                updated_at,
+            } => touch_bank(snapshot, &bank_id, updated_at)?,
             Change::PutBankMetadata { mut bank } => {
                 let bank_id = bank["id"]
                     .as_str()

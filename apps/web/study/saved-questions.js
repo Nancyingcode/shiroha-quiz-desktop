@@ -75,6 +75,7 @@
     save: saveSilent,
     renderAll,
     toast,
+    onAnswer,
   }) {
     // 为错题页和复习流程统一记录结构，兼容早期只保存题目 ID 的数据。
     function getWrongEntries(bid = activeBank().id) {
@@ -86,7 +87,7 @@
     }
 
     // 再次答错时从初始复习级别排期，清零此前的连续答对次数。
-    function addWrong(id, bid = activeBank().id, chosen = []) {
+    function addWrong(id, bid = activeBank().id, chosen = [], actionId = undefined) {
       const entries = getWrongEntries(bid);
       let entry = entries.find((item) => item.id === id);
       if (!entry) {
@@ -95,6 +96,7 @@
       }
 
       const timestamp = Date.now();
+      onAnswer?.({ actionId, bankId: bid, questionId: id, correct: false, answer: [...chosen], timestamp });
       entry.lastAnswer = [...chosen];
       entry.wrongCount += 1;
       entry.rightCount = 0;
@@ -111,14 +113,15 @@
     }
 
     // 答对只推进已有错题的复习进度，连续答对两次才标为已掌握。
-    function markRight(id, bid = activeBank().id) {
+    function markRight(id, bid = activeBank().id, chosen = [], actionId = undefined) {
+      const timestamp = Date.now();
+      onAnswer?.({ actionId, bankId: bid, questionId: id, correct: true, answer: [...chosen], timestamp });
       const entries = getWrongEntries(bid);
       const entry = entries.find((item) => item.id === id);
       if (!entry) {
         return;
       }
 
-      const timestamp = Date.now();
       entry.rightCount += 1;
       entry.reviewRightCount = Number(entry.reviewRightCount || 0) + 1;
       entry.streakCorrectCount = Number(entry.streakCorrectCount || 0) + 1;

@@ -1,9 +1,10 @@
 use crate::{
-    commands::{authorize, UiLocale},
+    commands::UiLocale,
     error::{Error, Result},
     harness_codebuddy_execute as codebuddy,
     harness_codebuddy_login::Login,
     harness_codex as codex,
+    page_resources::{self, Page},
     paths::reject_links,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -121,6 +122,7 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     account_revision: Option<u64>,
     operation_busy: bool,
+    page_busy: bool,
     component_tasks: Vec<ComponentTaskStatus>,
     restore_required: bool,
 }
@@ -213,6 +215,7 @@ pub struct Request {
     account_revision: Option<u64>,
 }
 struct Active {
+    owner: Option<String>,
     id: String,
     cancel: Arc<AtomicBool>,
     login: bool,
@@ -223,6 +226,7 @@ struct Inner {
     db: Connection,
     config: Config,
     candidate: Option<PathBuf>,
+    candidate_owner: Option<String>,
     // 准备状态仅属于当前进程；成功路径和来源随配置持久化，重启不恢复下载。
     runtime_state: RuntimeState,
     runtime_received_bytes: u64,
@@ -265,6 +269,7 @@ impl Default for CodeBuddyRuntime {
 }
 #[derive(Clone)]
 struct Operation {
+    owner: Option<String>,
     id: String,
     config: Config,
     root: PathBuf,
@@ -296,7 +301,150 @@ pub struct Harness {
     idle: Condvar,
     downloads: tokio::sync::Mutex<()>,
 }
+#[derive(Clone, Copy, Default)]
+struct Caller<'a> {
+    page: Option<&'a Page>,
+    #[cfg(not(any(test, feature = "native-test")))]
+    window: Option<&'a tauri::WebviewWindow>,
+    epoch: u64,
+}
+impl<'a> Caller<'a> {
+    #[cfg(test)]
+    fn unit(page: &'a Page) -> Result<Self> {
+        Ok(Self {
+            page: Some(page),
+            epoch: page.harness_epoch()?,
+        })
+    }
+    fn new(page: &'a Page, _window: &'a tauri::WebviewWindow, epoch: u64) -> Self {
+        Self {
+            page: Some(page),
+            #[cfg(not(any(test, feature = "native-test")))]
+            window: Some(_window),
+            epoch,
+        }
+    }
+    fn id(self) -> Option<&'a str> {
+        self.page.map(Page::id)
+    }
+    fn check(self, id: Option<&str>) -> Result<()> {
+        if let Some(page) = self.page {
+            page.check_harness(self.epoch, id)?;
+        }
+        Ok(())
+    }
+}
+
 impl Harness {
+    fn cancel_page(&self, page: &Page, id: Option<&str>) -> Result<Status> {
+        if id.is_some_and(|id| uuid::Uuid::parse_str(id).is_err()) {
+            return Err(failure("invalid_input"));
+        }
+        let owner = Some(page.id());
+        let mut lock = self
+            .inner
+            .lock()
+            .map_err(|_| failure("harness_unavailable"))?;
+        let state = lock.as_mut().map_err(|_| failure("harness_unavailable"))?;
+        page.cancel_harness(id)?;
+        let targets = |state: &Inner| {
+            state
+                .active
+                .iter()
+                .filter(|active| {
+                    active.owner.as_deref() == owner && id.is_none_or(|id| id == active.id)
+                })
+                .map(|active| active.cancel.clone())
+                .chain(
+                    state
+                        .preparations
+                        .iter()
+                        .filter(|task| {
+                            task.operation.owner.as_deref() == owner
+                                && id.is_none_or(|id| id == task.operation.id)
+                        })
+                        .map(|task| task.operation.cancel.clone()),
+                )
+                .collect::<Vec<_>>()
+        };
+        for cancel in targets(state) {
+            cancel.store(true, Ordering::Release);
+        }
+        let deadline = std::time::Instant::now() + STOP_WAIT_TIMEOUT;
+        loop {
+            let state = lock.as_mut().map_err(|_| failure("harness_unavailable"))?;
+            if targets(state).is_empty() {
+                return Ok(state.status());
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(failure("harness_stopping"));
+            }
+            lock = self
+                .idle
+                .wait_timeout(lock, remaining)
+                .map_err(|_| failure("harness_unavailable"))?
+                .0;
+        }
+    }
+    pub(crate) fn retire_page(&self, page: &Page) -> Result<()> {
+        self.with(|state| {
+            if state.candidate_owner.as_deref() == Some(page.id()) {
+                state.candidate = None;
+                state.candidate_owner = None;
+            }
+            Ok(())
+        })?;
+        self.cancel_page(page, None).map(|_| ())
+    }
+    pub(crate) fn busy_for(&self, page: &Page) -> Result<bool> {
+        let lock = self
+            .inner
+            .lock()
+            .map_err(|_| failure("harness_unavailable"))?;
+        // 与 begin_restore 一致：配置无法打开时没有运行任务，仍允许恢复题库。
+        let Ok(state) = lock.as_ref() else {
+            return Ok(false);
+        };
+        let owner = Some(page.id());
+        Ok(state
+            .active
+            .as_ref()
+            .is_some_and(|item| item.owner.as_deref() == owner)
+            || state
+                .preparations
+                .iter()
+                .any(|item| item.operation.owner.as_deref() == owner))
+    }
+    fn page_status(&self, page: &Page) -> Result<Status> {
+        self.with(|state| {
+            let mut status = state.status();
+            let owner = Some(page.id());
+            let owns_active = state
+                .active
+                .as_ref()
+                .is_some_and(|active| active.owner.as_deref() == owner);
+            status.page_busy = owns_active
+                || state
+                    .preparations
+                    .iter()
+                    .any(|task| task.operation.owner.as_deref() == owner);
+            if !owns_active {
+                status.login_url.clear();
+                status.user_code.clear();
+            }
+            if state.candidate.is_some() && state.candidate_owner.as_deref() != owner {
+                status.runtime_path = state.config.runtime_path.display().to_string();
+            }
+            status.component_tasks.retain(|task| {
+                state.preparations.iter().any(|component| {
+                    component.operation.id == task.id
+                        && component.operation.owner.as_deref() == owner
+                })
+            });
+            Ok(status)
+        })
+    }
     pub fn open(root: &Path) -> Self {
         Self::open_with_codebuddy(root, Arc::new(Login::new()))
     }
@@ -500,7 +648,11 @@ impl Harness {
         self.idle.notify_all();
         result
     }
+    #[cfg(test)]
     fn refresh(&self) -> Result<Status> {
+        self.refresh_for(Caller::default())
+    }
+    fn refresh_for(&self, caller: Caller<'_>) -> Result<Status> {
         let operation = self.with(|state| {
             if state.config.adapter != "codex"
                 || state.busy()
@@ -509,7 +661,7 @@ impl Harness {
             {
                 return Ok(None);
             }
-            let operation = state.start(uuid::Uuid::new_v4().to_string(), false)?;
+            let operation = state.start_for(uuid::Uuid::new_v4().to_string(), false, caller)?;
             if let Some(active) = &mut state.active {
                 active.readonly = true;
             }
@@ -535,11 +687,12 @@ impl Harness {
             Ok(state.status())
         })
     }
-    fn inspect_runtime(&self) -> Result<Status> {
+    fn inspect_runtime(&self, caller: Caller<'_>) -> Result<Status> {
         let (mut operation, candidate) = self.with(|state| {
             state.require_codex()?;
+            state.require_candidate_owner(caller.id())?;
             let candidate = state.candidate.clone();
-            let operation = state.start(uuid::Uuid::new_v4().to_string(), false)?;
+            let operation = state.start_for(uuid::Uuid::new_v4().to_string(), false, caller)?;
             if let Some(active) = &mut state.active {
                 active.readonly = true;
             }
@@ -585,6 +738,7 @@ impl Harness {
         id: String,
         revision: u64,
         confirmed_after_restore: bool,
+        caller: Caller<'_>,
     ) -> Result<Status> {
         if uuid::Uuid::parse_str(&id).is_err() {
             return Err(failure("invalid_input"));
@@ -611,7 +765,7 @@ impl Harness {
             {
                 return Err(failure("harness_restore_required"));
             }
-            let operation = state.start(id, false)?;
+            let operation = state.start_for(id, false, caller)?;
             if let Some(active) = &mut state.active {
                 active.readonly = true;
             }
@@ -746,7 +900,12 @@ impl Harness {
         })
     }
 
+    #[cfg(test)]
     fn control(self: &Arc<Self>, request: Control) -> Result<Status> {
+        self.control_for(request, Caller::default())
+    }
+    fn control_for(self: &Arc<Self>, request: Control, caller: Caller<'_>) -> Result<Status> {
+        caller.check(None)?;
         match request {
             Control::Status => self.with(|state| Ok(state.status())),
             Control::SelectAdapter { adapter, revision } => self.with(|state| {
@@ -796,11 +955,19 @@ impl Harness {
                 state.persist(config)?;
                 Ok(state.status())
             }),
-            Control::PrepareRuntime {} => self.start_preparation(false),
-            Control::CancelPreparation { adapter, id } => self.cancel_preparation(&adapter, &id),
-            Control::UseManagedRuntime {} => self.start_preparation(true),
-            Control::CancelAll => self.cancel(None, false),
-            Control::Cancel { id } => self.cancel(Some(&id), false),
+            Control::PrepareRuntime {} => self.start_preparation(false, caller),
+            Control::CancelPreparation { adapter, id } => {
+                self.cancel_preparation(&adapter, &id, caller.id())
+            }
+            Control::UseManagedRuntime {} => self.start_preparation(true, caller),
+            Control::CancelAll => match caller.page {
+                Some(page) => self.cancel_page(page, None),
+                None => self.cancel(None, false),
+            },
+            Control::Cancel { id } => match caller.page {
+                Some(page) => self.cancel_page(page, Some(&id)),
+                None => self.cancel(Some(&id), false),
+            },
             Control::ChooseRuntime { locale } => {
                 self.with(|state| {
                     state.require_codex()?;
@@ -813,6 +980,7 @@ impl Harness {
                 };
                 #[cfg(not(any(test, feature = "native-test")))]
                 let selected = rfd::FileDialog::new()
+                    .set_parent(caller.window.ok_or_else(|| failure("permission_denied"))?)
                     .set_title(locale.text(
                         "选择 Codex 0.163.0 Windows x64 程序",
                         "Choose the Codex 0.163.0 Windows x64 executable",
@@ -824,21 +992,24 @@ impl Harness {
                         state.require_codex()?;
                         state.ensure_idle()?;
                         codex::inspect(&path)?;
+                        caller.check(None)?;
+                        state.require_candidate_owner(caller.id())?;
                         state.candidate = Some(path);
+                        state.candidate_owner = caller.id().map(str::to_owned);
                         state.runtime_state = RuntimeState::Ready;
                         state.notice.clear();
                         Ok(state.status())
                     })
                 } else {
-                    self.refresh()
+                    self.refresh_for(caller)
                 }
             }
-            Control::Inspect => self.inspect_runtime(),
+            Control::Inspect => self.inspect_runtime(caller),
             Control::CheckReadiness {
                 id,
                 revision,
                 confirmed_after_restore,
-            } => self.check_readiness(id, revision, confirmed_after_restore),
+            } => self.check_readiness(id, revision, confirmed_after_restore, caller),
             Control::Save {
                 mode,
                 adapter,
@@ -864,6 +1035,7 @@ impl Harness {
                     let saves_codex_settings =
                         config.mode == "harness" && config.adapter == "codex";
                     if saves_codex_settings {
+                        state.require_candidate_owner(caller.id())?;
                         if model != "gpt-6.1-sol" {
                             return Err(failure("invalid_input"));
                         }
@@ -884,13 +1056,19 @@ impl Harness {
                     }
                     Ok(())
                 })?;
-                self.refresh()
+                self.refresh_for(caller)
             }
-            Control::Login => self.start_login(),
-            Control::Logout | Control::Clear => self.logout(matches!(request, Control::Clear)),
+            Control::Login => self.start_login(caller),
+            Control::Logout | Control::Clear => {
+                self.logout(matches!(request, Control::Clear), caller)
+            }
         }
     }
-    fn start_preparation(self: &Arc<Self>, use_managed: bool) -> Result<Status> {
+    fn start_preparation(
+        self: &Arc<Self>,
+        use_managed: bool,
+        caller: Caller<'_>,
+    ) -> Result<Status> {
         let operation = self.with(|state| {
             if !matches!(state.config.adapter.as_str(), "codex" | "codebuddy") {
                 return Err(failure("harness_provider_unavailable"));
@@ -908,6 +1086,9 @@ impl Harness {
                 .any(|task| &task.operation.config.adapter == adapter)
             {
                 return Ok(None);
+            }
+            if adapter == "codex" {
+                state.require_candidate_owner(caller.id())?;
             }
             let already_ready = if adapter == "codebuddy" {
                 state.codebuddy_runtime.verified
@@ -927,7 +1108,9 @@ impl Harness {
                 config.runtime_source = RuntimeSource::Custom;
                 config.runtime_path = path.clone();
             }
+            caller.check(None)?;
             let operation = Operation {
+                owner: caller.id().map(str::to_owned),
                 id: uuid::Uuid::new_v4().to_string(),
                 config,
                 root: state.root.clone(),
@@ -1067,7 +1250,7 @@ impl Harness {
         self.idle.notify_all();
         applied
     }
-    fn cancel_preparation(&self, adapter: &str, id: &str) -> Result<Status> {
+    fn cancel_preparation(&self, adapter: &str, id: &str, owner: Option<&str>) -> Result<Status> {
         if !matches!(adapter, "codex" | "codebuddy") || uuid::Uuid::parse_str(id).is_err() {
             return Err(failure("invalid_input"));
         }
@@ -1076,11 +1259,11 @@ impl Harness {
             .lock()
             .map_err(|_| failure("harness_unavailable"))?;
         let state = lock.as_mut().map_err(|_| failure("harness_unavailable"))?;
-        if let Some(task) = state
-            .preparations
-            .iter()
-            .find(|task| task.operation.id == id && task.operation.config.adapter == adapter)
-        {
+        if let Some(task) = state.preparations.iter().find(|task| {
+            task.operation.id == id
+                && task.operation.config.adapter == adapter
+                && task.operation.owner.as_deref() == owner
+        }) {
             task.operation.cancel.store(true, Ordering::Release);
         } else {
             return Ok(state.status());
@@ -1108,7 +1291,7 @@ impl Harness {
         }
     }
 
-    fn logout(&self, clear: bool) -> Result<Status> {
+    fn logout(&self, clear: bool, caller: Caller<'_>) -> Result<Status> {
         self.with(|state| state.require_codex())?;
         self.cancel(None, false)?;
         let operation = self.with(|state| {
@@ -1121,7 +1304,7 @@ impl Harness {
             state.subscription = false;
             state.login_url.clear();
             state.user_code.clear();
-            state.start(uuid::Uuid::new_v4().to_string(), false)
+            state.start_for(uuid::Uuid::new_v4().to_string(), false, caller)
         })?;
         let result = codex::logout(
             &operation.root,
@@ -1154,8 +1337,8 @@ impl Harness {
             Ok(state.status())
         })
     }
-    fn start_login(self: &Arc<Self>) -> Result<Status> {
-        self.refresh()?;
+    fn start_login(self: &Arc<Self>, caller: Caller<'_>) -> Result<Status> {
+        self.refresh_for(caller)?;
         let operation = self.with(|state| {
             state.require_codex()?;
             state.ensure_idle()?;
@@ -1177,7 +1360,7 @@ impl Harness {
             state.login_url.clear();
             state.user_code.clear();
             state.notice.clear();
-            state.start(uuid::Uuid::new_v4().to_string(), true)
+            state.start_for(uuid::Uuid::new_v4().to_string(), true, caller)
         })?;
         let state = self.clone();
         let progress = self.clone();
@@ -1236,7 +1419,11 @@ impl Harness {
         }
         self.with(|state| Ok(state.status()))
     }
+    #[cfg(test)]
     fn execute(&self, request: Request) -> Result<Value> {
+        self.execute_for(request, Caller::default())
+    }
+    fn execute_for(&self, request: Request, caller: Caller<'_>) -> Result<Value> {
         validate_request(&request)?;
         let operation = self.with(|state| {
             if state.cancelled.remove(&request.id) {
@@ -1260,7 +1447,7 @@ impl Harness {
             if state.config.mode != "harness" || !state.status().ready {
                 return Err(failure("harness_not_ready"));
             }
-            state.start(request.id, false)
+            state.start_for(request.id, false, caller)
         })?;
         if operation.config.adapter == "codebuddy" {
             // 租约跨越协议校验与最终提交，退出登录直到 finish 结束仍能取消同一任务。
@@ -1458,6 +1645,7 @@ impl Inner {
             db,
             config,
             candidate: None,
+            candidate_owner: None,
             runtime_state,
             runtime_received_bytes: 0,
             runtime_total_bytes: 0,
@@ -1509,6 +1697,12 @@ impl Inner {
             Err(failure("harness_provider_unavailable"))
         }
     }
+    fn require_candidate_owner(&self, owner: Option<&str>) -> Result<()> {
+        if self.candidate.is_some() && self.candidate_owner.as_deref() != owner {
+            return Err(failure("harness_busy"));
+        }
+        Ok(())
+    }
     fn ensure_idle(&self) -> Result<()> {
         if self.barrier {
             Err(failure("harness_stopping"))
@@ -1536,10 +1730,16 @@ impl Inner {
             task.operation.cancel.store(true, Ordering::Release);
         }
     }
+    #[cfg(test)]
     fn start(&mut self, id: String, login: bool) -> Result<Operation> {
+        self.start_for(id, login, Caller::default())
+    }
+    fn start_for(&mut self, id: String, login: bool, caller: Caller<'_>) -> Result<Operation> {
+        caller.check(Some(&id))?;
         self.ensure_idle()?;
         let cancel = Arc::new(AtomicBool::new(false));
         self.active = Some(Active {
+            owner: caller.id().map(str::to_owned),
             id: id.clone(),
             cancel: cancel.clone(),
             login,
@@ -1551,6 +1751,7 @@ impl Inner {
             config.runtime_source = RuntimeSource::Managed;
         }
         Ok(Operation {
+            owner: caller.id().map(str::to_owned),
             id,
             config,
             root: self.root.clone(),
@@ -1670,6 +1871,7 @@ impl Inner {
             user_code: String::new(),
             account_revision: account.as_ref().ok().map(|account| account.revision),
             operation_busy: self.operation_busy() || account_busy,
+            page_busy: false,
             component_tasks: self.component_tasks(),
             restore_required: false,
         }
@@ -1751,6 +1953,7 @@ impl Inner {
             user_code: self.user_code.clone(),
             account_revision: None,
             operation_busy: self.operation_busy(),
+            page_busy: false,
             component_tasks: self.component_tasks(),
             restore_required: codex_selected && self.readiness_requires_user,
         }
@@ -1862,29 +2065,52 @@ pub(crate) fn failure(code: &'static str) -> Error {
 }
 #[tauri::command]
 pub async fn harness_control(
+    page_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<Harness>>,
     request: Control,
 ) -> Result<Status> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = if matches!(
+        request,
+        Control::Status
+            | Control::Cancel { .. }
+            | Control::CancelAll
+            | Control::CancelPreparation { .. }
+    ) {
+        None
+    } else {
+        Some(page_resources::activity(&window, &page)?)
+    };
+    let epoch = page.harness_epoch()?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.control(request))
-        .await
-        .map_err(|_| failure("harness_unavailable"))?
-        .map_err(|error| failure(error.code))
+    tauri::async_runtime::spawn_blocking(move || {
+        let caller = Caller::new(&page, &window, epoch);
+        state.control_for(request, caller)?;
+        state.page_status(&page)
+    })
+    .await
+    .map_err(|_| failure("harness_unavailable"))?
+    .map_err(|error| failure(error.code))
 }
 #[tauri::command]
 pub async fn harness_execute(
+    page_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<Harness>>,
     request: Request,
 ) -> Result<Value> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = page_resources::activity(&window, &page)?;
+    let epoch = page.harness_epoch()?;
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.execute(request))
-        .await
-        .map_err(|_| failure("harness_unavailable"))?
-        .map_err(|error| failure(error.code))
+    tauri::async_runtime::spawn_blocking(move || {
+        let caller = Caller::new(&page, &window, epoch);
+        state.execute_for(request, caller)
+    })
+    .await
+    .map_err(|_| failure("harness_unavailable"))?
+    .map_err(|error| failure(error.code))
 }
 
 #[cfg(test)]
@@ -1962,6 +2188,55 @@ mod tests {
             "kind":"select_model", "model":model, "revision":revision
         }))?;
         service.control(control)
+    }
+
+    #[test]
+    fn another_page_cannot_cancel_an_active_request_or_read_a_login_challenge() {
+        let fixture = Fixture::new();
+        let pages = crate::page_resources::Pages::default();
+        let a = pages.for_window("a").unwrap();
+        let b = pages.for_window("b").unwrap();
+        let call_a = Caller::unit(&a).unwrap();
+        let request = uuid::Uuid::new_v4().to_string();
+        let operation = fixture
+            .service
+            .with(|state| {
+                let operation = state.start_for(request.clone(), true, call_a)?;
+                state.login_url = "https://example.invalid/device".into();
+                state.user_code = "fixture-only".into();
+                Ok(operation)
+            })
+            .unwrap();
+        let active_revision = fixture.service.page_status(&a).unwrap().revision;
+        assert!(!fixture
+            .service
+            .page_status(&a)
+            .unwrap()
+            .user_code
+            .is_empty());
+        assert!(fixture
+            .service
+            .page_status(&b)
+            .unwrap()
+            .user_code
+            .is_empty());
+        fixture.service.cancel_page(&b, Some(&request)).unwrap();
+        fixture.service.cancel_page(&b, None).unwrap();
+        assert!(!operation.cancel.load(Ordering::Acquire));
+        assert_eq!(
+            fixture.service.page_status(&a).unwrap().revision,
+            active_revision
+        );
+        assert!(fixture.service.busy_for(&a).unwrap());
+        assert!(!fixture.service.busy_for(&b).unwrap());
+        fixture
+            .service
+            .finish(&operation, Ok(()), |_, result| result)
+            .unwrap();
+        let queued = Caller::unit(&a).unwrap();
+        fixture.service.cancel_page(&a, None).unwrap();
+        assert!(queued.check(None).is_err());
+        assert!(Caller::unit(&b).unwrap().check(None).is_ok());
     }
 
     #[test]
@@ -2606,6 +2881,7 @@ mod tests {
                         let mut config = state.config.clone();
                         config.adapter = adapter.into();
                         let operation = Operation {
+                            owner: None,
                             id: uuid::Uuid::new_v4().to_string(),
                             config,
                             root: state.root.clone(),

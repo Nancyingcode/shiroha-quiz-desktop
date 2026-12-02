@@ -1,5 +1,5 @@
-use crate::commands::authorize;
 use crate::error::{Error, Result};
+use crate::page_resources::{self, Page};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{
@@ -95,6 +95,7 @@ pub(crate) struct ExecutionStatus {
 }
 
 struct Inner {
+    owner: Option<String>,
     cli: Option<cli::CliState>,
     phase: Phase,
     revision: u64,
@@ -179,6 +180,7 @@ impl Login {
     pub fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
+                owner: None,
                 cli: None,
                 phase: Phase::SignedOut,
                 revision: 0,
@@ -211,13 +213,7 @@ impl Login {
             Control::Refresh { .. } => Err(Error::new("codebuddy_cli_action_unsupported")),
             Control::Login { revision, remember } => {
                 let attempt = self.start_remembered(revision, remember)?;
-                let initial = self.status()?;
-                let service = Arc::clone(self);
-                tauri::async_runtime::spawn(async move {
-                    let result = service.authenticate(&attempt).await;
-                    let _ = service.finish(&attempt, result);
-                });
-                Ok(initial)
+                self.launch_login(attempt)
             }
             Control::OpenLogin {} => self.open_current(None),
             Control::Cancel {} => self.clear(Phase::Cancelled),
@@ -227,6 +223,54 @@ impl Login {
         }
     }
 
+    fn launch_login(self: &Arc<Self>, attempt: Attempt) -> Result<Status> {
+        let initial = self.status()?;
+        let service = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let result = service.authenticate(&attempt).await;
+            let _ = service.finish(&attempt, result);
+        });
+        Ok(initial)
+    }
+    pub(crate) fn retire_page(&self, page: &Page) -> Result<()> {
+        let mut state = self
+            .inner
+            .lock()
+            .map_err(|_| Error::new("codebuddy_login_unavailable"))?;
+        if state.owner.as_deref() == Some(page.id()) && state.phase == Phase::Authenticating {
+            state.clear(Phase::Cancelled)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn busy_for(&self, page: &Page) -> Result<bool> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|_| Error::new("codebuddy_login_unavailable"))?;
+        Ok(state.owner.as_deref() == Some(page.id()) && state.phase == Phase::Authenticating)
+    }
+    fn page_status(&self, page: &Page) -> Result<Status> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|_| Error::new("codebuddy_login_unavailable"))?;
+        let mut result = state.snapshot();
+        if state.owner.as_deref() != Some(page.id()) {
+            result.login_url.clear();
+            result.browser_opened = false;
+        }
+        Ok(result)
+    }
+    fn challenge_revision(&self, page: &Page) -> Result<u64> {
+        let state = self
+            .inner
+            .lock()
+            .map_err(|_| Error::new("codebuddy_login_unavailable"))?;
+        if state.owner.as_deref() != Some(page.id()) || state.phase != Phase::Authenticating {
+            return Err(Error::new("codebuddy_login_not_pending"));
+        }
+        Ok(state.revision)
+    }
     fn status(&self) -> Result<Status> {
         self.check_cli(true)?;
         let mut state = self
@@ -557,6 +601,7 @@ impl Inner {
     }
 
     fn clear(&mut self, phase: Phase) -> Result<()> {
+        self.owner = None;
         let cancelling_restore = phase == Phase::Cancelled && self.phase == Phase::Restoring;
         let must_revoke = !cancelling_restore
             && self.store.is_some()
@@ -987,26 +1032,64 @@ fn open_browser(url: &str) -> Result<()> {
 #[tauri::command]
 pub async fn codebuddy_control(
     window: tauri::WebviewWindow,
+    page_id: String,
     state: tauri::State<'_, Arc<Login>>,
     request: Control,
 ) -> Result<Status> {
-    authorize(&window)?;
-    let service = state.inner().clone();
-    if matches!(request, Control::OpenLogin {}) {
-        let revision = service.status()?.revision;
-        tauri::async_runtime::spawn_blocking(move || service.open_current(Some(revision)))
-            .await
-            .map_err(|_| Error::new("codebuddy_login_unavailable"))?
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = if matches!(request, Control::Status {} | Control::Cancel {}) {
+        None
     } else {
-        // 短状态转移在命令入口完成，避免线程池重排先登录、后取消两个操作。
-        service.control(request)
+        Some(page_resources::activity(&window, &page)?)
+    };
+    let service = state.inner().clone();
+    if !service.cli_enabled()? {
+        match request {
+            Control::OpenLogin {} => {
+                let revision = service.challenge_revision(&page)?;
+                let login = service.clone();
+                tauri::async_runtime::spawn_blocking(move || login.open_current(Some(revision)))
+                    .await
+                    .map_err(|_| Error::new("codebuddy_login_unavailable"))??;
+            }
+            Control::Cancel {} => service.retire_page(&page)?,
+            Control::Login { revision, remember } => {
+                let attempt = page.with_live(|| {
+                    service.start_remembered_for(revision, remember, Some(page.id()))
+                })?;
+                service.launch_login(attempt)?;
+            }
+            other => {
+                service.control(other)?;
+            }
+        }
+    } else {
+        service.control(request)?;
     }
+    service.page_status(&page)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn another_document_cannot_observe_or_cancel_an_active_challenge() {
+        let pages = page_resources::Pages::default();
+        let a = pages.for_window("a").unwrap();
+        let b = pages.for_window("b").unwrap();
+        let login = Login::new();
+        let attempt = login.start_remembered_for(0, false, Some(a.id())).unwrap();
+        assert!(login.publish_challenge(&attempt, FIXTURE_URL).unwrap());
+        assert_eq!(login.page_status(&a).unwrap().login_url, FIXTURE_URL);
+        assert!(login.page_status(&b).unwrap().login_url.is_empty());
+        assert!(login.challenge_revision(&b).is_err());
+        login.retire_page(&b).unwrap();
+        assert_eq!(login.challenge_revision(&a).unwrap(), attempt.revision);
+        login.retire_page(&a).unwrap();
+        assert!(login.challenge_revision(&a).is_err());
+    }
 
     const FIXTURE_URL: &str = "https://copilot.tencent.com/login?platform=CLI&state=fixture-state";
 

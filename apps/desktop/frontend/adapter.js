@@ -2,10 +2,15 @@
 (function () {
   'use strict';
   /** @typedef {import('../../web/platform/contracts').Snapshot} Snapshot */
-  const scope = /** @type {typeof globalThis & import('../../web/platform/runtime').BrowserGlobals & Partial<import('../../web/platform/runtime').LocaleGlobals> & {ShirohaDesktopHost?: {invoke<T>(command:string,args?:Record<string,unknown>):Promise<T>}}} */ (globalThis);
+  /** @typedef {{pickGroupNameFromJson(bank:import('../../web/platform/contracts').Bank):string}} BankMetadata */
+  const scope = /** @type {typeof globalThis & import('../../web/platform/runtime').BrowserGlobals & Partial<import('../../web/platform/runtime').LocaleGlobals> & {ShirohaDesktopHost?: {invoke<T>(command:string,args?:Record<string,unknown>):Promise<T>},ShirohaBankMetadata?:BankMetadata}} */ (globalThis);
   const KEY = 'shiroha_quiz_state_v28_4_c1';
   // 原生修订归当前页面，持久操作结果归数据库；初始化失败始终阻止写入。
   let revision = 0;
+  let generation = '';
+  let confirmed = 0;
+  let readSequence = 0;
+  /** @type {{revision:number,generation:string,snapshot:Snapshot|null}|undefined} */ let initial;
   let ready = false;
   let selecting = false;
   /** @type {Snapshot|null} */ let baseline = null;
@@ -31,14 +36,66 @@
     const records = new Map(snapshot.records.map((record) => [record.id, record]));
     return { banks, firstBankQuestions, records };
   }
-  /** @param {Snapshot} before @param {Snapshot} next @param {ReturnType<typeof indexSnapshot>} index */
-  function changes(before, next, index) {
+  /** @param {unknown} value @returns {Record<string,unknown>} */
+  function fields(value) {
+    return value && typeof value === 'object' && !Array.isArray(value) ? /** @type {Record<string,unknown>} */ (value) : {};
+  }
+  /** @param {unknown} before @param {unknown} next */
+  function keys(before, next) {
+    return new Set([...Object.keys(fields(before)), ...Object.keys(fields(next))]);
+  }
+  /** @param {Snapshot} before @param {Snapshot} next @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers */
+  function headerChanges(before, next, answers) {
+    /** @type {Record<string,unknown>[]} */ const result = [];
+    const answeredBanks = new Set(answers.map((answer) => answer.bankId));
+    const favoriteTargets = new Set();
+    for (const bank of keys(before.favorites, next.favorites)) {
+      if (!Object.hasOwn(next.favorites, bank)) {
+        result.push({ kind: 'header_field', path: ['favorites', bank], before: [before.favorites[bank]], after: [] });
+        continue;
+      }
+      const original = before.favorites?.[bank] || [];
+      const updated = next.favorites?.[bank] || [];
+      const from = new Set(Array.isArray(original) ? original : []);
+      const to = new Set(Array.isArray(updated) ? updated : []);
+      if (from.size === to.size && [...from].every((id) => to.has(id)) && !equal(before.favorites?.[bank], next.favorites[bank])) {
+        result.push({ kind: 'header_field', path: ['favorites', bank], before: Object.hasOwn(before.favorites, bank) ? [original] : [], after: [updated] });
+      }
+      for (const id of new Set([...from, ...to])) {
+        if (from.has(id) === to.has(id)) { continue; }
+        favoriteTargets.add(JSON.stringify([bank, id]));
+        const metadata = fields(fields(fields(next.crossPlatformMeta?.favoriteQuestions)[bank])[String(id)]);
+        result.push({ kind: 'set_favorite', bank_id: bank, question_id: id, enabled: to.has(id), metadata: Object.keys(metadata).length ? metadata : null });
+      }
+    }
+    /** @param {string[]} path @param {unknown} oldValue @param {unknown} value */
+    function diff(path, oldValue, value) {
+      if (equal(oldValue, value)) { return; }
+      const [field, scopeName, bank, id] = path;
+      if (field === 'wrongBook' && answeredBanks.has(scopeName)) { return; }
+      if (field === 'crossPlatformMeta' && scopeName === 'favoriteQuestions' && id && favoriteTargets.has(JSON.stringify([bank, id]))) { return; }
+      const byKey = (['wrongBook', 'settings', 'crossPlatformMeta'].includes(field) && path.length === 1)
+        || (scopeName === 'favoriteQuestions' && field === 'crossPlatformMeta' && path.length < 4)
+        || (field === 'settings' && scopeName === 'practiceProgressV58916' && path.length === 2);
+      if (byKey && value !== undefined && value !== null && typeof value === 'object' && !Array.isArray(value) && keys(oldValue, value).size) {
+        for (const k of keys(oldValue, value)) { diff([...path, k], fields(oldValue)[k], fields(value)[k]); }
+      } else {
+        result.push({ kind: 'header_field', path, before: oldValue === undefined ? [] : [oldValue], after: value === undefined ? [] : [value] });
+      }
+    }
+    for (const field of keys(before, next)) {
+      if (!['banks', 'records', 'favorites'].includes(field)) { diff([field], before[field], next[field]); }
+    }
+    return result;
+  }
+  /** @param {Snapshot} before @param {Snapshot} next @param {ReturnType<typeof indexSnapshot>} index @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers */
+  function changes(before, next, index, answers) {
     /** @type {Record<string,unknown>[]} */ const result = [];
     /** @param {unknown} a @param {unknown} b */
     const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    /** @param {Snapshot} value */
-    const header = (value) => Object.fromEntries(Object.entries(value).filter(([key]) => !['banks', 'records'].includes(key)));
-    if (!equal(header(before), header(next))) { result.push({ kind: 'put_header', header: header(next) }); }
+    /** @param {import('../../web/platform/contracts').Bank} value */
+    const metadata = (value) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'questions'));
+    result.push(...headerChanges(before, next, answers));
     const nextBankOrder = next.banks.map((bank) => bank.id);
     const nextBanks = new Set(nextBankOrder);
     for (const bank of next.banks) {
@@ -47,7 +104,16 @@
       if (!previous) {
         result.push({ kind: 'put_bank', bank });
       } else {
-        if (!equal({ ...previous, questions: undefined }, { ...bank, questions: undefined })) { result.push({ kind: 'put_bank_metadata', bank: Object.fromEntries(Object.entries(bank).filter(([key]) => key !== 'questions')) }); }
+        const previousMeta = metadata(previous);
+        const nextMeta = metadata(bank);
+        // 旧库打开时会补空分组或沿用旧分组别名，并补更新时间；这些显示默认值不独占题库元数据。
+        const changedMeta = [...keys(previousMeta, nextMeta)].filter((key) => !equal(previousMeta[key], nextMeta[key])
+          && !(key === 'groupName' && typeof nextMeta[key] === 'string' && nextMeta[key] === scope.ShirohaBankMetadata?.pickGroupNameFromJson(previous)));
+        if (changedMeta.length) {
+          if (changedMeta.length === 1 && changedMeta[0] === 'updatedAt' && bank.updatedAt !== undefined) {
+            result.push({ kind: 'touch_bank', bank_id: bank.id, updated_at: bank.updatedAt });
+          } else { result.push({ kind: 'put_bank_metadata', bank: nextMeta }); }
+        }
         const { questions } = indexed;
         const nextQuestionOrder = bank.questions.map((question) => question.id);
         const nextQuestions = new Set(nextQuestionOrder);
@@ -66,21 +132,30 @@
     const { records } = index;
     const nextRecordOrder = next.records.map((record) => record.id);
     const nextRecords = new Set(nextRecordOrder);
+    const prefix = next.records.length - before.records.length;
+    const prependOnly = prefix > 0 && next.records.slice(0, prefix).every((record) => !records.has(record.id))
+      && before.records.every((record, i) => record.id === next.records[i + prefix].id);
+    if (prependOnly) {
+      for (const record of next.records.slice(0, prefix).reverse()) { result.push({ kind: 'prepend_record', record }); }
+    }
     for (const record of next.records) {
       if (!equal(records.get(record.id), record)) {
+        if (prependOnly && !records.has(record.id)) { continue; }
         if (records.has(record.id) && !loadedRecords.has(record.id)) { throw new Error('记录详情尚未读取，已阻止保存。'); }
         result.push({ kind: 'put_record', record });
       }
     }
     for (const record of before.records) { if (!nextRecords.has(record.id)) { result.push({ kind: 'delete_record', record_id: record.id }); } }
-    if (!equal(before.records.map((r) => r.id), nextRecordOrder)) { result.push({ kind: 'record_order', ids: nextRecordOrder }); }
-    return result.length ? result : [{ kind: 'put_header', header: header(next) }];
+    if (!prependOnly && !equal(before.records.map((r) => r.id), nextRecordOrder)) { result.push({ kind: 'record_order', ids: nextRecordOrder }); }
+    for (const action of answers) { result.push({ kind: 'answer', action }); }
+    return result;
   }
   /** @template T @param {string} command @param {Record<string,unknown>} [args] @returns {Promise<T>} */
   async function invoke(command, args) {
     if (!scope.ShirohaDesktopHost) { throw new Error(scope.ShirohaI18n?.text('native.serviceMissing') ?? '桌面服务不可用，请重新启动应用。'); }
     try { return await scope.ShirohaDesktopHost.invoke(command, args); } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'storage_unavailable';
+      const nativeCode = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const code = nativeCode || 'storage_unavailable';
       const messages = { cancelled: '请求已取消。', timeout: '请求超时，请检查服务连接。', network_unavailable: '无法连接服务，请检查地址、证书和网络。', binding_required: '服务绑定已变化，请重新输入凭据。', credential_pending: '凭据保存尚未完成，请重试保存设置。', credential_unavailable: '系统凭据不可用，未确认清除或保存成功。', configuration_not_committed: '配置尚未保存，凭据尚未生效。', result_unknown: '远端写入结果尚不确定，请先刷新远端列表核对备份。' };
       const localMessages = {
         storage_in_use: '本地数据正在被其他 Shiroha Quiz 窗口使用，原数据已保留。请关闭其他 Shiroha Quiz 窗口后重试。',
@@ -88,15 +163,24 @@
         corrupt_data: '本地数据校验失败，原数据已保留。请在恢复入口选择已校验的恢复副本。',
         unsupported_version: '当前程序不支持此本地数据版本，原数据已保留。请使用支持该版本的 Shiroha Quiz 桌面程序打开。',
       };
+      const windowMessages = {
+        revision_conflict: '内容已在其他窗口修改或删除。请核对最新版后重新保存。',
+        generation_conflict: '本机题库已恢复或替换。请保留本窗输入并重新加载题库。',
+        restore_window_busy: '其他窗口有未保存内容或正在执行任务，请先处理后重试。',
+        restore_in_progress: '正在恢复本机题库，请等待恢复完成后重试。',
+      };
       const serviceMessages = { invalid_service_config: '接口地址配置无效，请使用完整的 HTTP(S) 地址，不含账号、查询参数或片段。', invalid_input: '请求参数无效，请检查服务配置。', redirect_denied: '服务返回了不允许的重定向，请填写最终的 API 接口地址。', network_scope_denied: '请求超出已配置服务的允许范围，请检查接口地址和服务重定向。', network_denied: '当前运行环境不允许访问该网络服务。', response_too_large: '服务响应超过允许大小，请减少本次请求内容。', payload_too_large: '请求内容超过允许大小，请减少本次发送的内容。', invalid_response: '服务响应格式无效，请检查 API 接口地址。' };
       // 只使用显式错误码映射，未知值不能命中对象原型或透出原生错误内容。
       const message = Object.hasOwn(messages, code) ? /** @type {Record<string,string>} */ (messages)[code] : '';
       const localMessage = command === 'local_initialize' && Object.hasOwn(localMessages, code) ? /** @type {Record<string,string>} */ (localMessages)[code] : '';
       const serviceMessage = ['service_request', 'service_credential'].includes(command) && Object.hasOwn(serviceMessages, code) ? /** @type {Record<string,string>} */ (serviceMessages)[code] : '';
+      if (Object.hasOwn(windowMessages, code)) {
+        throw Object.assign(new Error(/** @type {Record<string,string>} */ (windowMessages)[code]), { code });
+      }
       const known = message || localMessage || serviceMessage;
       const key = known ? `native.${code}` : 'native.operationFailed';
       const display = scope.ShirohaI18n?.text(key) ?? (known || '本地操作未完成，原数据已保留。请检查权限、空间或重新启动。');
-      throw Object.assign(new Error(display), { code, name: code === 'cancelled' && command === 'service_request' ? 'AbortError' : 'Error' });
+      throw Object.assign(new Error(display), { code, missingReply: !nativeCode, name: code === 'cancelled' && command === 'service_request' ? 'AbortError' : 'Error' });
     }
   }
   /** @param {string} type */
@@ -105,20 +189,45 @@
     const groups = { single: ['single', 'single_choice', 'singlechoice', 'choice', 'radio'], multiple: ['multiple', 'multi', 'multiple_choice', 'multiplechoice', 'checkbox'], judge: ['judge', 'judgement', 'judgment', 'true_false', 'truefalse', 'boolean'], blank: ['blank', 'fill', 'fill_blank', 'fillblank', 'fill_in_blank'], short: ['short', 'short_answer', 'essay', 'qa', 'subjective', 'question_answer'] };
     return Object.entries(groups).find(([,aliases]) => aliases.includes(value))?.[0] || type;
   }
-  /** @param {number} expected */
-  function assertReadRevision(expected) {
-    if (revision !== expected) {
+  /** @param {number} expected @param {string} epoch */
+  function assertReadRevision(expected, epoch) {
+    if (revision !== expected || generation !== epoch) {
       throw new Error(scope.ShirohaI18n?.text('native.revisionChanged') ?? '数据修订已变化，请重试读取。');
     }
+  }
+  /** 宿主将替换结果与请求摘要一起持久化。回包丢失时必须沿用同一操作号和原始基线。
+   * @param {string} command @param {Record<string,unknown>} args
+   */
+  async function replaceLibrary(command, args) {
+    if (!ready) { throw new Error('本地数据尚未就绪。'); }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const receipt = await invoke(command, args);
+        if (receipt && Number.isSafeInteger(receipt.revision) && typeof receipt.generation === 'string' && receipt.generation) {
+          revision = receipt.revision;
+          generation = receipt.generation;
+          confirmed += 1;
+          return;
+        }
+      } catch (error) {
+        if (!(error && typeof error === 'object' && 'missingReply' in error && error.missingReply)) { throw error; }
+      }
+    }
+    ready = false;
+    throw Object.assign(new Error('未能确认恢复结果，请重新打开窗口核对本机题库。'), { code: 'outcome_unknown' });
   }
   const storage = {
     async initialize() {
       ready = false;
+      readSequence += 1;
+      initial = undefined;
       baseline = null;
       loadedQuestions.clear(); loadedRecords.clear();
       try {
         const state = await invoke('local_initialize');
         revision = state.revision;
+        generation = state.generation;
+        if (Object.hasOwn(state, 'snapshot')) { initial = state; }
         if (!state.hasData) {
           const legacy = localStorage.getItem(KEY);
           if (legacy !== null) {
@@ -129,9 +238,35 @@
         return { state: 'ready', revision, hasData: state.hasData };
       } catch (error) { return { state: 'recovery_required', error: error instanceof Error ? error : new Error('本地数据无法读取。') }; }
     },
-    /** @returns {Promise<Snapshot|null>} */
-    async read() {
-      if (!ready) { throw new Error('本地数据尚未就绪。'); } const result = /** @type {{revision:number,snapshot:Snapshot|null}} */ (await invoke('local_query', { query: { kind: 'summary' } })); if (result.revision !== revision) { throw new Error('数据修订已变化，请重新加载。'); } for (const bank of result.snapshot?.banks || []) { for (const q of bank.questions) { Object.assign(q, { type: questionType(q.type) }); } } loadedQuestions.clear();loadedRecords.clear();baseline = structuredClone(result.snapshot); return result.snapshot;
+    /** @param {import('../../web/platform/runtime').WindowNavigation} [navigation] @param {()=>boolean} [canApply] */
+    async read(navigation, canApply) {
+      if (!ready) { throw new Error('本地数据尚未就绪。'); }
+      readSequence += 1;
+      const request = readSequence;
+      const startGeneration = generation;
+      const result = initial || /** @type {{revision:number,generation:string,snapshot:Snapshot|null}} */ (await invoke('local_query', { query: { kind: 'summary' } }));
+      initial = undefined;
+      if (request !== readSequence || startGeneration !== generation || (result.generation === generation && result.revision < revision)) {
+        if (canApply) { return undefined; }
+        throw Object.assign(new Error('读取期间数据已变化，请重新读取。'), { code: 'revision_conflict' });
+      }
+      if (canApply && !canApply()) { return undefined; }
+      const { snapshot } = result;
+      revision = result.revision;generation = result.generation;
+      for (const bank of snapshot?.banks || []) {
+        for (const q of bank.questions) { Object.assign(q, { type: questionType(q.type) }); }
+      }
+      if (snapshot && navigation && snapshot.banks.some((bank) => bank.id === navigation.activeBankId)) {
+        Object.assign(snapshot, { activeBankId: navigation.activeBankId });
+        Object.assign(snapshot.settings, { practiceScope: structuredClone(navigation.practiceScope) });
+      }
+      loadedQuestions.clear();loadedRecords.clear();baseline = structuredClone(snapshot);
+      return snapshot;
+    },
+    /** @param {Snapshot} snapshot @returns {Promise<Snapshot|null>} */
+    async seed(snapshot) {
+      initial = await invoke('local_query', { query: { kind: 'seed', generation, snapshot } });
+      return (await storage.read()) ?? null;
     },
     lazy: true,
     /** @param {string} bankId @param {string} questionId */
@@ -147,6 +282,7 @@
     /** @param {Snapshot} snapshot @param {{bankId:string,questionId:string}[]} refs */
     async ensureQuestions(snapshot, refs) {
       const expected = revision;
+      const epoch = generation;
       const groups = new Map();
       for (const ref of refs) {
         if (!storage.isQuestionLoaded(ref.bankId, ref.questionId)) {
@@ -156,8 +292,8 @@
       for (const [bankId, ids] of groups) {
         const all = [...ids];
         for (let offset = 0;offset < all.length;offset += 200) {
-          const items = /** @type {import('../../web/platform/contracts').Question[]} */ (await invoke('local_query', { query: { kind: 'details', collection: 'questions', bank_id: bankId, ids: all.slice(offset, offset + 200), revision: expected } }));
-          assertReadRevision(expected);
+          const items = /** @type {import('../../web/platform/contracts').Question[]} */ (await invoke('local_query', { query: { kind: 'details', collection: 'questions', bank_id: bankId, ids: all.slice(offset, offset + 200), revision: expected, generation: epoch } }));
+          assertReadRevision(expected, epoch);
           for (const item of items) {
             Object.assign(item, { type: questionType(item.type) });
             const target = snapshot.banks.find((b) => b.id === bankId)?.questions.find((q) => q.id === item.id);
@@ -171,9 +307,10 @@
     /** @param {Snapshot} snapshot @param {string[]} ids */
     async ensureRecords(snapshot, ids) {
       const expected = revision;const missing = ids.filter((id) => !loadedRecords.has(id) && baseline?.records.some((r) => r.id === id));
+      const epoch = generation;
       for (let offset = 0;offset < missing.length;offset += 200) {
-        const items =/** @type {import('../../web/platform/contracts').StudyRecord[]} */ (await invoke('local_query', { query: { kind: 'details', collection: 'records', bank_id: '', ids: missing.slice(offset, offset + 200), revision: expected } }));
-        assertReadRevision(expected);
+        const items =/** @type {import('../../web/platform/contracts').StudyRecord[]} */ (await invoke('local_query', { query: { kind: 'details', collection: 'records', bank_id: '', ids: missing.slice(offset, offset + 200), revision: expected, generation: epoch } }));
+        assertReadRevision(expected, epoch);
         for (const item of items) { const target = snapshot.records.find((r) => r.id === item.id); const original = baseline?.records.find((r) => r.id === item.id);if (!target || !original) { throw new Error('读取期间记录已变化。'); }Object.assign(target, item);Object.assign(original, structuredClone(item));loadedRecords.add(item.id); }
       }
     },
@@ -182,9 +319,10 @@
       await storage.ensureQuestions(snapshot, snapshot.banks.flatMap((b) => b.questions.map((q) => ({ bankId: b.id, questionId: q.id }))));
       await storage.ensureRecords(snapshot, snapshot.records.map((r) => r.id));
       const expected = revision;
+      const epoch = generation;
       for (const key of ['wrongBook', 'crossPlatformMeta']) {
-        const value = await invoke('local_query', { query: { kind: 'hydrate', value: snapshot[key], revision: expected } });
-        assertReadRevision(expected);
+        const value = await invoke('local_query', { query: { kind: 'hydrate', value: snapshot[key], revision: expected, generation: epoch } });
+        assertReadRevision(expected, epoch);
         if (baseline && equal(baseline[key], snapshot[key])) { Object.assign(baseline, { [key]: structuredClone(value) }); }
         Object.assign(snapshot, { [key]: value });
       }
@@ -211,45 +349,72 @@
       Object.assign(snapshot, { records: snapshot.records.map((r) => summaries.get(r.id) || r) });
       Object.assign(baseline, { records: baseline.records.map((r) => structuredClone(summaries.get(r.id) || r)) });
     },
+    /** @param {Snapshot} snapshot @param {string} operationId @param {readonly import('../../web/platform/runtime').AnswerAction[]} [answers] @param {boolean} [strictRevision] @param {number} [expectedRevision] */
+    prepareWrite(snapshot, operationId, answers = [], strictRevision = false, expectedRevision = revision) {
+      if (!ready) { throw new Error('本地数据尚未就绪。'); }
+      const indexedSnapshot = baseline;
+      const index = indexedSnapshot ? indexSnapshot(indexedSnapshot) : null;
+      const epoch = generation;
+      const delta = indexedSnapshot && index ? changes(indexedSnapshot, snapshot, index, structuredClone(answers)) : null;
+      // 仅改密码或切回既有 API 配置也要有持久回执，宿主凭它决定暂存凭据能否生效。
+      if (delta && ((strictRevision && delta.length) || operationId.startsWith('credential-'))) {
+        delta.unshift({ kind: 'strict_revision' });
+      }
+      // 参数在入队时固定，迟到的通知和队首的较新修订不能改变用户编辑时的依据。
+      return async () => {
+        if (!ready || epoch !== generation) { throw Object.assign(new Error('题库已切换，请重新加载。'), { code: 'generation_conflict' }); }
+        if (delta && !delta.length) { return { revision }; }
+        return storage.submit(snapshot, operationId, expectedRevision, epoch, delta, indexedSnapshot, index);
+      };
+    },
     /** @param {Snapshot} snapshot @param {string} operationId @param {number} expectedRevision */
     async write(snapshot, operationId, expectedRevision) {
-      if (!ready) { throw new Error('本地数据尚未就绪。'); }
+      return storage.prepareWrite(snapshot, operationId, [], false, expectedRevision)();
+    },
+    /** @param {Snapshot} snapshot @param {string} operationId @param {number} expectedRevision @param {string} expectedGeneration @param {Record<string,unknown>[]|null} delta @param {Snapshot|null} indexedSnapshot @param {ReturnType<typeof indexSnapshot>|null} index */
+    async submit(snapshot, operationId, expectedRevision, expectedGeneration, delta, indexedSnapshot, index) {
       /** @type {{revision:number}|null} */ let receipt;
-      // 身份索引仅归本次写入，回执失败或基线变化后不能沿用旧索引。
-      let indexedSnapshot = baseline;
-      /** @type {ReturnType<typeof indexSnapshot>|null} */ let index = null;
       try {
-        if (indexedSnapshot) {
-          index = indexSnapshot(indexedSnapshot);
-          receipt = await invoke('local_commit', { changes: changes(indexedSnapshot, snapshot, index), operationId, expectedRevision });
+        if (delta) {
+          receipt = await invoke('local_commit', { changes: delta, operationId, expectedRevision, expectedGeneration });
         } else {
-          receipt = await invoke('local_write', { snapshot, operationId, expectedRevision });
+          receipt = await invoke('local_write', { snapshot, operationId, expectedRevision, expectedGeneration });
         }
       } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && error.code === 'duplicate_operation') { throw error; }
+        if (error && typeof error === 'object' && 'code' in error && ['duplicate_operation', 'revision_conflict', 'generation_conflict', 'restore_in_progress', 'restore_window_busy'].includes(String(error.code))) { throw error; }
         // IPC 回包丢失不代表事务失败；先查持久回执，避免把已保存编辑回滚为旧状态。
-        try { receipt = await invoke('local_operation', { operationId }); } catch { ready = false; throw new Error('保存结果暂时无法确认，请重新启动以读取本机数据，暂勿重复导入。'); }
+        try { receipt = await invoke('local_operation', { operationId, expectedGeneration }); } catch { ready = false; throw Object.assign(new Error('保存结果暂时无法确认，请重新启动以读取本机数据，暂勿重复导入。'), { code: 'outcome_unknown' }); }
         if (!receipt) { throw error; }
       }
       if (!receipt) { throw new Error('本地保存未返回有效回执。'); }
-      revision = receipt.revision;
-      if (baseline !== indexedSnapshot || (baseline && !index)) {
-        indexedSnapshot = baseline;
-        index = indexedSnapshot ? indexSnapshot(indexedSnapshot) : null;
-      }
+      confirmed += 1;
+      if (generation !== expectedGeneration) { return receipt; }
+      // 跳过了外部事务时，本地仍缺那些数据，只能在重取摘要后推进读取基线。
+      if (receipt.revision === expectedRevision + 1 && revision === expectedRevision) { revision = receipt.revision; }
+      const currentIndex = baseline !== indexedSnapshot && baseline ? indexSnapshot(baseline) : index;
       for (const bank of snapshot.banks) {
-        const previousQuestions = index?.firstBankQuestions.get(bank.id);
+        const previousQuestions = currentIndex?.firstBankQuestions.get(bank.id);
         for (const question of bank.questions) { if (!previousQuestions?.has(question.id)) { loadedQuestions.add(questionKey(bank.id, question.id)); } }
       }
-      for (const record of snapshot.records) { if (!index?.records.has(record.id)) { loadedRecords.add(record.id); } }
+      for (const record of snapshot.records) { if (!currentIndex?.records.has(record.id)) { loadedRecords.add(record.id); } }
       baseline = structuredClone(snapshot);
       return receipt;
     },
     /** @param {string} operationId @returns {Promise<{revision:number}|null>} */
     async getOperation(operationId) {
-      return invoke('local_operation', { operationId });
+      return invoke('local_operation', { operationId, expectedGeneration: generation });
     },
     revision: () => revision,
+    version: () => ({ revision, generation }),
+    /** @returns {Promise<import('../../web/platform/runtime').LibraryVersion>} */
+    latestVersion: () => invoke('local_query', { query: { kind: 'version' } }),
+    /** @param {string} bankId @param {string[]} ids @returns {Promise<import('../../web/platform/contracts').Question[]>} */
+    latestQuestions(bankId, ids) {
+      return invoke('local_query', { query: { kind: 'latest_questions', bank_id: bankId, ids } });
+    },
+    /** @returns {Promise<Snapshot|null>} */
+    exportSnapshot: () => invoke('local_read'),
+    lastCommit: () => confirmed,
     invalidate() {
       ready = false;
     },
@@ -277,8 +442,7 @@
     },
     /** @param {string} snapshotId */
     async restoreSnapshot(snapshotId) {
-      const receipt = await invoke('local_query', { query: { kind: 'restore', snapshot_id: snapshotId, expected_revision: revision, operation_id: `restore-${globalThis.crypto.randomUUID()}` } });
-      revision = receipt.revision;
+      await replaceLibrary('local_query', { query: { kind: 'restore', snapshot_id: snapshotId, expected_revision: revision, expected_generation: generation, operation_id: `restore-${globalThis.crypto.randomUUID()}` } });
     },
     async migrate() {
       const raw = localStorage.getItem(KEY);
@@ -290,9 +454,15 @@
       await invoke('local_migrate', { snapshot });
     },
     async reset() {
-      const snapshot = { schemaVersion: 1, banks: [], activeBankId: '', wrongBook: {}, favorites: {}, records: [], settings: {}, crossPlatformMeta: {} };
-      const receipt = await invoke('local_replace', { snapshot, expectedRevision: revision, operationId: `reset-${globalThis.crypto.randomUUID()}` });
-      revision = receipt.revision;
+      /** @type {Snapshot} */ const snapshot = { schemaVersion: 1, banks: [], activeBankId: '', wrongBook: {}, favorites: {}, records: [], settings: {}, crossPlatformMeta: {} };
+      await storage.replaceSnapshot(snapshot);
+    },
+    /** @param {Snapshot} snapshot */
+    async replaceSnapshot(snapshot) {
+      await replaceLibrary('local_replace', { snapshot, expectedRevision: revision, expectedGeneration: generation, operationId: `replace-${globalThis.crypto.randomUUID()}` });
+      baseline = structuredClone(snapshot);loadedQuestions.clear();loadedRecords.clear();
+      for (const bank of snapshot.banks) { for (const q of bank.questions) { loadedQuestions.add(questionKey(bank.id, q.id)); } }
+      for (const record of snapshot.records) { loadedRecords.add(record.id); }
     },
   };
   /** @param {Record<string,unknown>} request */

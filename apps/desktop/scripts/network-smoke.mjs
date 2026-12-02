@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -24,11 +25,20 @@ export class NativeMockStartupCleanupError extends AggregateError {
 export async function createNativeMock(root) {
   /** @type {{method:string|undefined,url:string|undefined,authenticated:boolean}[]} */ const requests = [];
   const files = new Map();
+  // 此闸门属于本次隔离测试。收到完整请求后才让另一窗口取消任务和重载。
+  const windowEvents = new EventEmitter();
+  /** @type {import('node:http').ServerResponse | undefined} */
+  let heldResponse;
   const server = createServer((request, response) => {
     requests.push({ method: request.method, url: request.url, authenticated: request.headers.authorization === 'Bearer native-fixture-key' });
     /** @type {Buffer[]} */ const chunks = [];
     request.on('data', (chunk) => chunks.push(chunk));
     request.on('end', () => {
+      if (request.url === '/window-ai') {
+        heldResponse = response;
+        windowEvents.emit('waiting');
+        return;
+      }
       if (request.url === '/slow') {
         setTimeout(() => {
           response.end('{}');
@@ -67,6 +77,16 @@ export async function createNativeMock(root) {
     return {
       origin,
       requests,
+      async waitForWindowAi() {
+        if (!heldResponse) { await once(windowEvents, 'waiting', { signal: AbortSignal.timeout(10_000) }); }
+      },
+      releaseWindowAi() {
+        if (heldResponse) {
+          heldResponse.setHeader('Content-Type', 'application/json');
+          heldResponse.end(JSON.stringify({ choices: [{ message: { content: 'originating window completed' } }] }));
+          heldResponse = undefined;
+        }
+      },
       close: () => {
         server.closeAllConnections(); server.close();
       },

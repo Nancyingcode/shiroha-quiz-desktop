@@ -56,6 +56,53 @@ async function pageFor(t, raw, injection = '', appTransform = null, sourceTransf
 }
 const saved = (page) => page.evaluate((key) => globalThis.localStorage.getItem(key), KEY);
 
+test('桌面后台刷新后，题库列表按钮和异步题目行保留键盘焦点及滚动', async (t) => {
+  const initial = webState();
+  const bank = initial.banks[0];
+  bank.questions = Array.from({ length: 25 }, (_, index) => ({
+    ...bank.questions[0], id: `focus-${index}`, number: index + 1,
+  }));
+  const page = await pageFor(t, JSON.stringify(initial), `
+    const storage = globalThis.ShirohaPlatform.storage;
+    storage.version = () => ({ revision: 1, generation: 'focus-test' });
+    storage.latestVersion = () => ({ revision: 2, generation: 'focus-test' });
+    storage.lastCommit = () => 1;
+    globalThis.ShirohaDesktopCoordination = { create({ refresh }) {
+      globalThis.__refreshLists = () => refresh(true);
+      return { start() {}, refresh() {} };
+    } };
+  `);
+  await page.locator('.nav[data-view="banks"]').click();
+  for (const selector of ['[data-openbank="bank-b"]', '[data-editbank-v45="bank-b"]', '[data-preview-question="focus-8"]']) {
+    if (selector.includes('editbank')) {
+      await page.locator('[data-bank-menu="bank-b"]').click();
+    }
+    const button = page.locator(selector).first();
+    await button.scrollIntoViewIfNeeded();
+    await button.focus();
+    const before = await page.evaluate(() => [globalThis.scrollY, globalThis.document.querySelector('.main').scrollTop]);
+    await page.evaluate(() => globalThis.__refreshLists());
+    await button.waitFor();
+    assert.equal(await button.evaluate((node) => node === node.ownerDocument.activeElement), true, selector);
+    assert.deepEqual(await page.evaluate(() => [globalThis.scrollY, globalThis.document.querySelector('.main').scrollTop]), before);
+  }
+  await page.evaluate(() => {
+    globalThis.ShirohaPlatform.storage.lazy = true;
+    globalThis.ShirohaPlatform.storage.ensureQuestions = () => new Promise((resolve) => {
+      globalThis.__finishBackgroundRows = resolve;
+    });
+    globalThis.__pendingListRefresh = globalThis.__refreshLists();
+  });
+  await page.waitForFunction(() => typeof globalThis.__finishBackgroundRows === 'function');
+  const search = page.locator('#bank-search-query');
+  await search.click();
+  await page.evaluate(async () => {
+    globalThis.__finishBackgroundRows();
+    await globalThis.__pendingListRefresh;
+  });
+  assert.equal(await search.evaluate((node) => node === node.ownerDocument.activeElement), true);
+});
+
 test('英文界面扩展：题库、错题筛选、考试及复盘保留原题和历史模式', async (t) => {
   const initial = webState();
   const bank = initial.banks[0];

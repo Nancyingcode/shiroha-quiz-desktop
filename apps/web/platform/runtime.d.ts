@@ -1,8 +1,19 @@
 import type { Snapshot } from './contracts';
+export interface LibraryVersion { generation:string; revision:number }
+export interface AnswerAction {actionId:string;bankId:string;questionId:string;correct:boolean;answer:string[];timestamp:number}
+export interface WindowNavigation {activeBankId:string;practiceScope:unknown}
 export interface BrowserStorage {
   initialize(): Promise<{state: string; hasData?: boolean; error?: Error}>;
-  read(): Promise<Snapshot|null>;
+  read(navigation?:WindowNavigation,canApply?:()=>boolean): Promise<Snapshot|null|undefined>;
   write(snapshot: Snapshot, id: string, revision: number): Promise<{revision:number}>;
+  prepareWrite?(snapshot:Snapshot,id:string,answers?:readonly AnswerAction[],strictRevision?:boolean):()=>Promise<{revision:number}>;
+  exportSnapshot?():Promise<Snapshot|null>;
+  version?(): LibraryVersion;
+  latestVersion?(): Promise<LibraryVersion>;
+  seed?(snapshot:Snapshot):Promise<Snapshot|null>;
+  latestQuestions?(bankId:string,ids:string[]):Promise<import('./contracts').Question[]>;
+  lastCommit?(): number;
+  replaceSnapshot?(snapshot:Snapshot):Promise<void>;
   getOperation(id: string): Promise<{revision:number}|null>;
   revision(): number;
   invalidate():void;
@@ -24,7 +35,7 @@ export interface BrowserStorage {
   releaseView?(snapshot:Snapshot,keep:{bankId:string;questionId:string}[]):void;
 }
 export interface SaveQueue {
-  save(snapshot: Snapshot,operationId?:string): Promise<void>;
+  save(snapshot: Snapshot,operationId?:string,answers?:readonly AnswerAction[],strictRevision?:boolean): Promise<void>;
   resume(): void;
   idle(): Promise<void>;
   status(): {state:string; revision:number};
@@ -89,6 +100,7 @@ export interface NativeHarnessStatus {
   loginUrl?:string; userCode?:string;
   accountRevision?:number;
   operationBusy?:boolean;
+  pageBusy?:boolean;
   componentTasks?:HarnessComponentTask[];
 }
 export interface HarnessStatus extends NativeHarnessStatus {
