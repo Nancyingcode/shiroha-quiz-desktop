@@ -10,7 +10,7 @@ test('CSV 引号、跨行、重复表头与分值保持现有题目和警告', a
   const result = plain(await api.readTableImportFileV49({ name: '自建.csv', text: async () => text }));
   assert.equal(result.questions.length, 2);
   assert.deepEqual(result.questions.map((q) => [q.number, q.question, q.answer, q.score]), [
-    [1, '第一行,内容 第二行', ['A'], undefined],
+    [1, '第一行,内容\n第二行', ['A'], undefined],
     [2, '第二题', ['B'], undefined],
   ]);
   assert.deepEqual(result.questions[0].options.map((o) => o.text), ['甲', '乙']);

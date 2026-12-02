@@ -43,8 +43,8 @@
         const key = String(option.key ?? option.label ?? '').trim().toUpperCase();
         const text = String(option.text ?? option.value ?? '').trim();
 
-        // 预览只接受 A 到 G 的单字母选项键。
-        if (!/^[A-G]$/.test(key)) {
+        // 预览只接受 A 到 H 的单字母选项键。
+        if (!/^[A-H]$/.test(key)) {
           issues.push(`${label}存在非法选项键：${key || '空'}`);
           invalid = true;
         } else if (!text) {
@@ -259,7 +259,7 @@
     function canonicalizeAiOption(item) {
       if (typeof item === 'string') {
         // 识别带字母和标点的字符串选项，保留后续的完整选项文字。
-        const m = item.match(/^\s*([A-Ga-g])\s*[、.．:：]\s*(.+)$/s);
+        const m = item.match(/^\s*([A-Ha-h])\s*[、.．:：]\s*(.+)$/s);
         return m ? { key: m[1].toUpperCase(), text: m[2] } : item;
       }
 

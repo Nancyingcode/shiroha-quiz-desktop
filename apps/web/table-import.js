@@ -334,7 +334,7 @@
       if (!field) { return; }
 
       // 内部选项列编码是 opt 加一个大写选项字母。
-      if (/^opt[A-G]$/.test(field)) { map.optionCols[field.slice(3)] = idx;map.score += 2;return; }
+      if (/^opt[A-H]$/.test(field)) { map.optionCols[field.slice(3)] = idx;map.score += 2;return; }
 
       if (field === 'options') { map.options = idx;map.score += 2;return; }
 
@@ -364,13 +364,13 @@
       return text.replace(/[：:\-_/（）()[\]【】]/g, '').toLowerCase();
     }
 
-    // 将中英文列名映射到固定字段，单独识别 A 到 G 的选项列。
+    // 将中英文列名映射到固定字段，单独识别 A 到 H 的选项列。
     function tableHeaderFieldV49(cell) {
       const raw = String(cell || '').trim();if (!raw) { return ''; }
 
       const h = compactHeaderV49(raw);
       // 兼容 A、选项A、A选项及英文 option/choice 加字母的列名。
-      const opt = raw.match(/^\s*(?:选项\s*([A-Ga-g])|([A-Ga-g])\s*选项|option\s*([A-Ga-g])|choice\s*([A-Ga-g])|([A-Ga-g]))\s*$/i);
+      const opt = raw.match(/^\s*(?:选项\s*([A-Ha-h])|([A-Ha-h])\s*选项|option\s*([A-Ha-h])|choice\s*([A-Ha-h])|([A-Ha-h]))\s*$/i);
       if (opt) { return `opt${String(opt[1] || opt[2] || opt[3] || opt[4] || opt[5]).toUpperCase()}`; }
 
       if (['题型', '类型', 'questiontype', 'type', 'kind'].includes(h)) { return 'type'; }
@@ -403,7 +403,7 @@
       let question = originalQuestion;
       const options = [];
       const optionCols = map.optionCols || {};
-      'ABCDEFG'.split('').forEach((k) => {
+      'ABCDEFGH'.split('').forEach((k) => {
         const v = tableCellV49(row, optionCols[k]);
         if (v) { options.push({ key: k, text: stripLeadingOptionLabelV49(v, k) }); }
       });

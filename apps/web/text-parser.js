@@ -6,6 +6,7 @@
   // v58.9.10：导入阶段内部原文定位元数据。使用 Symbol 避免写入题库 JSON/备份包。
   const SOURCE_META_V58910 = Symbol('shiroha_source_meta_v58_9_10');
   const RECRUITMENT_OPTIONS_V58915 = Symbol('shiroha_recruitment_options_v58_9_15');
+  const CHOICE_OPTION_KEYS = 'ABCDEFGH';
 
   // 注入富文本读取、图片还原与 ID 生成能力，保持解析器可以在界面外独立测试。
   function create({
@@ -75,8 +76,7 @@
           return { key, text: text.trim() };
         }).filter((o) => o.text);
       } else {
-        const keys = 'ABCDEFG';
-        for (const k of keys) { if (q[k] != null || q[k.toLowerCase()] != null) { options.push({ key: k, text: String(q[k] ?? q[k.toLowerCase()] ?? '').trim() }); } }
+        for (const k of CHOICE_OPTION_KEYS) { if (q[k] != null || q[k.toLowerCase()] != null) { options.push({ key: k, text: String(q[k] ?? q[k.toLowerCase()] ?? '').trim() }); } }
       }
 
       return repairStandaloneOptionLabels(mergeDuplicateOptions(repairEmbeddedOptions(options.filter((o) => o.text))));
@@ -146,10 +146,10 @@
 
       let analysisText = trimMultilineBoundaryV5910(pickRichTextFieldV57(q, 'analysis', q.analysis || q.explanation || q.explain || ''));
       const analysisImageOptionsV589 = extractInlineImageTokensV589(analysisText);
-      if (!options.length && analysisImageOptionsV589.length >= 2 && (answer || []).some((a) => /* 只有已保存答案指向单个 A–G 或数字选项时，才把解析中的多张图片还原为选项。 */ /^[A-G1-9]$/.test(String(a || '').trim()))) {
+      if (!options.length && analysisImageOptionsV589.length >= 2 && (answer || []).some((a) => /* 只有已保存答案指向单个 A–H 或数字选项时，才把解析中的多张图片还原为选项。 */ /^[A-H1-9]$/.test(String(a || '').trim()))) {
         options = imageTokensToChoiceOptionsV589(analysisImageOptionsV589);
         // 图片提升为选项后，如果解析只剩选项字母和分隔符，则清空占位残文。
-        analysisText = stripAnswerPrefix(stripInlineImageTokensV589(analysisText)).replace(/^[A-G]{1,7}[。．.、，,；;：:\s]*$/i, '').trim();
+        analysisText = stripAnswerPrefix(stripInlineImageTokensV589(analysisText)).replace(/^[A-H]{1,8}[。．.、，,；;：:\s]*$/i, '').trim();
       }
 
       // 正文已经以答案标题开头时，无需再为客观题补一次答案标签。
@@ -217,8 +217,8 @@
 
       // 去除客观答案中的分隔符和括号，让连续字母或数字能够统一识别。
       const compact = s.replace(/[\s,??;?/\\??()]+/g, '').toUpperCase();
-      // A–G 的短字母串可表示一个或多个选项。
-      if (/^[A-G]{1,7}$/.test(compact)) { return true; }
+      // A–H 的短字母串可表示一个或多个选项。
+      if (/^[A-H]{1,8}$/.test(compact)) { return true; }
 
       // 仅包含 1–9 的短数字串可表示按序号填写的选项。
       if (/^[1-9]{1,9}$/.test(compact)) { return true; }
@@ -226,8 +226,8 @@
       // 中文对错词、勾叉符号和英文真假标记都应保留在客观答案分支。
       if (/^(?:\u5bf9|\u9519|\u6b63\u786e|\u9519\u8bef|\u662f|\u5426|\u221A|\u2713|\u2714|\u00D7|X|V|T|F|TRUE|FALSE)$/i.test(s)) { return true; }
 
-      // 带 A–G 选项标签及其后文本的单行结构仍视为客观答案。
-      if (/^([A-Ga-g])\s*[、.．:：]\s*.+$/.test(s)) { return true; }
+      // 带 A–H 选项标签及其后文本的单行结构仍视为客观答案。
+      if (/^([A-Ha-h])\s*[、.．:：]\s*.+$/.test(s)) { return true; }
 
       return false;
     }
@@ -387,7 +387,7 @@
       const out = [];
       for (const line of lines) {
         // 从行首取出带适当边界的选项编号和正文，避免识别题干中间的字母。
-        const m = line.match(/^\s*(?:[（(]\s*([A-Ga-g1-90])\s*[）)]|([A-Ga-g0])\s*(?:[、.．:：]|\s+)|([1-9])\s*(?:[、.．:：]|\s+))\s*(.*)$/);
+        const m = line.match(/^\s*(?:[（(]\s*([A-Ha-h1-90])\s*[）)]|([A-Ha-h0])\s*(?:[、.．:：]|\s+)|([1-9])\s*(?:[、.．:：]|\s+))\s*(.*)$/);
         if (m) { out.push({ key: normalizeOptionKey(m[1] || m[2] || m[3]), text: (m[4] || '').trim() }); } else { out.push({ key: String.fromCharCode(65 + out.length), text: line }); }
       }
 
@@ -415,19 +415,16 @@
 
     // 题库只保留答案字母时，为可确认的图形选择题生成最小的候选选项组。
     function defaultChoiceOptionsFromAnswer(answer) {
-      const letters = (answer || []).flatMap((a) => splitAnswer(a)).map((a) => String(a || '').toUpperCase()).filter((a) => /* 只用明确的 A–G 字母确定补建选项的最高编号。 */ /^[A-G]$/.test(a));
-      const max = letters.reduce((m, a) => Math.max(m, a.charCodeAt(0)), 68);
-      const end = String.fromCharCode(Math.max(68, Math.min(71, max)));
-      const arr = [];for (let c = 65;c <= end.charCodeAt(0);c += 1) { const k = String.fromCharCode(c);arr.push({ key: k, text: k }); }
-
-      return arr;
+      const letters = (answer || []).flatMap((a) => splitAnswer(a)).map((a) => String(a || '').toUpperCase()).filter((a) => /* 只用明确的 A–H 字母确定补建选项的最高编号。 */ /^[A-H]$/.test(a));
+      const lastIndex = letters.reduce((m, key) => Math.max(m, CHOICE_OPTION_KEYS.indexOf(key)), CHOICE_OPTION_KEYS.indexOf('D'));
+      return [...CHOICE_OPTION_KEYS.slice(0, lastIndex + 1)].map((key) => ({ key, text: key }));
     }
 
     // 仅在题目缺少选项且确有图形或材料证据时，才允许用答案补建默认选项。
     function shouldUseDefaultImageOptions(question, options, answer, type, group = '') {
       if ((options || []).length >= 2) { return false; }
 
-      const letters = (answer || []).flatMap((a) => splitAnswer(a)).map((a) => String(a || '').toUpperCase()).filter((a) => /* 忽略不能对应 A–G 的答案，避免文本答案触发选项回退。 */ /^[A-G]$/.test(a));
+      const letters = (answer || []).flatMap((a) => splitAnswer(a)).map((a) => String(a || '').toUpperCase()).filter((a) => /* 忽略不能对应 A–H 的答案，避免文本答案触发选项回退。 */ /^[A-H]$/.test(a));
       if (!letters.length) { return false; }
 
       const context = `${String(question || '')} ${String(group || '')}`;
@@ -1234,16 +1231,16 @@
       if (!s) { return false; }
 
       // 识别带括号或冒号标题的编号答案行。
-      if (/^\s*\d{1,4}\s*(?:[.、．:：]\s*)?(?:【\s*(?:答案|正确答案|参考答案|标准答案)\s*】|\[\s*(?:答案|正确答案|参考答案|标准答案)\s*\]|(?:答案|正确答案|参考答案|标准答案)\s*[:：])\s*(?:[A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i.test(s)) { return true; }
+      if (/^\s*\d{1,4}\s*(?:[.、．:：]\s*)?(?:【\s*(?:答案|正确答案|参考答案|标准答案)\s*】|\[\s*(?:答案|正确答案|参考答案|标准答案)\s*\]|(?:答案|正确答案|参考答案|标准答案)\s*[:：])\s*(?:[A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i.test(s)) { return true; }
 
       // 识别带编号、解析标题及选项或对错符号的答案解析行。
-      if (/^\s*\d{1,4}\s*[.、．:：]\s*(?:【\s*(?:解析|答案解析|试题解析)\s*】|\[\s*(?:解析|答案解析|试题解析)\s*\]|(?:解析|答案解析|试题解析|分析)\s*[:：])\s*(?:选\s*)?(?:[A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i.test(s)) { return true; }
+      if (/^\s*\d{1,4}\s*[.、．:：]\s*(?:【\s*(?:解析|答案解析|试题解析)\s*】|\[\s*(?:解析|答案解析|试题解析)\s*\]|(?:解析|答案解析|试题解析|分析)\s*[:：])\s*(?:选\s*)?(?:[A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i.test(s)) { return true; }
 
       // 兼容省略答案标题、用标点或解析标题隔开后文的紧凑答案行。
-      if (/^\s*\d{1,4}\s*[.、．:：]\s*[A-Ga-g]{1,7}(?=$|[\s。．.、，,；;：:]|【\s*解析\s*】|\[\s*解析\s*\]|解析|分析)/.test(s)) { return true; }
+      if (/^\s*\d{1,4}\s*[.、．:：]\s*[A-Ha-h]{1,8}(?=$|[\s。．.、，,；;：:]|【\s*解析\s*】|\[\s*解析\s*\]|解析|分析)/.test(s)) { return true; }
 
       // 识别选项字母直接连着解析数字的历史排版。
-      if (/^\s*\d{1,4}\s*[.、．:：]\s*[A-Ga-g][\d/.]+/.test(s)) { return true; } // 16.B352 / 20.A122/199
+      if (/^\s*\d{1,4}\s*[.、．:：]\s*[A-Ha-h][\d/.]+/.test(s)) { return true; } // 16.B352 / 20.A122/199
 
       return false;
     }
@@ -1348,32 +1345,32 @@
       // 去掉带冒号的答案标题，兼容没有括号的文档。
       s = s.replace(/^(?:答案|正确答案|参考答案|标准答案)\s*[:：]\s*/, '').trim();
       // 解析标题如果明确给出选项或判断符号，则提取其首个答案。
-      let m = s.match(/^[【[]\s*(?:解析|答案解析|试题解析)\s*[】\]]\s*(?:选\s*)?([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
+      let m = s.match(/^[【[]\s*(?:解析|答案解析|试题解析)\s*[】\]]\s*(?:选\s*)?([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
       if (m) { return splitAnswer(m[1]); }
 
       // 兼容冒号分隔的解析说明标题，并读取紧接着的客观结论。
-      m = s.match(/^(?:解析|答案解析|试题解析|分析|详解|说明|思路|解题思路)\s*[:：]\s*(?:选\s*)?([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
+      m = s.match(/^(?:解析|答案解析|试题解析|分析|详解|说明|思路|解题思路)\s*[:：]\s*(?:选\s*)?([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
       if (m) { return splitAnswer(m[1]); }
 
       // 兼容简写“答”和序号式客观答案。
-      m = s.match(/^(?:答|答案)\s*[:：]\s*(?:选\s*)?([A-Ga-g]{1,7}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
+      m = s.match(/^(?:答|答案)\s*[:：]\s*(?:选\s*)?([A-Ha-h]{1,8}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/i);
       if (m) { return splitAnswer(m[1]); }
 
       // 从带“答案为”等明确表达的结论中提取客观结果。
-      m = s.match(/(?:故|因此|所以|故而|因而)?\s*(?:本题)?\s*(?:正确)?答案\s*(?:为|是|选|选择)?\s*([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?:项|选项)?/i);
+      m = s.match(/(?:故|因此|所以|故而|因而)?\s*(?:本题)?\s*(?:正确)?答案\s*(?:为|是|选|选择)?\s*([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?:项|选项)?/i);
       if (m) { return splitAnswer(m[1]); }
 
       // 从“因此选 C”一类推导结论中提取字母选项。
-      m = s.match(/(?:故|因此|所以|故而|因而)\s*(?:本题)?\s*(?:应|可)?\s*(?:选|选择)\s*([A-Ga-g]{1,7})(?:项|选项)?/i);
+      m = s.match(/(?:故|因此|所以|故而|因而)\s*(?:本题)?\s*(?:应|可)?\s*(?:选|选择)\s*([A-Ha-h]{1,8})(?:项|选项)?/i);
       if (m) { return splitAnswer(m[1]); }
 
       // 兼容“本题选择 A”一类不带答案标题的结论。
-      m = s.match(/(?:本题|此题)\s*(?:应|可)?\s*(?:选|选择)\s*([A-Ga-g]{1,7})(?:项|选项)?/i);
+      m = s.match(/(?:本题|此题)\s*(?:应|可)?\s*(?:选|选择)\s*([A-Ha-h]{1,8})(?:项|选项)?/i);
       if (m) { return splitAnswer(m[1]); }
 
       if (allowLeading) {
         // 仅在允许读取裸答案时接受以标点、空白或解析标记结束的客观答案。
-        m = s.match(/^([A-Ga-g]{1,7}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?=$|[\s。．.、，,；;：:]|【|\[|解析|分析)/i);
+        m = s.match(/^([A-Ha-h]{1,8}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?=$|[\s。．.、，,；;：:]|【|\[|解析|分析)/i);
         if (m) { return splitAnswer(m[1]); }
       }
 
@@ -1390,7 +1387,7 @@
         if (!number || !a.length) { return; }
 
         // 答案解析区只接收客观题/判断题答案；纯数字“2、3、5”这类是解析文字，不是答案。
-        const valid = a.filter((x) => /* 答案解析区只接受客观字母选项和判断符号，避免把解析里的数字列举当作答案。 */ /^[A-G]$/.test(String(x || '').toUpperCase()) || isJudgeSymbolAnswer(x));
+        const valid = a.filter((x) => /* 答案解析区只接受客观字母选项和判断符号，避免把解析里的数字列举当作答案。 */ /^[A-H]$/.test(String(x || '').toUpperCase()) || isJudgeSymbolAnswer(x));
         if (!valid.length) { return; }
 
         const entry = { number: String(number), volume: volume || '', chapter: chapter || '', group: group || '', answer: valid.map((x) => String(x).toUpperCase()), analysis: String(analysis || '').trim(), raw: String(raw || '') };
@@ -1408,7 +1405,7 @@
         m = line.match(/^\s*(?:第\s*)?(\d{1,4})\s*(?:题)?[.、．:：]?\s*(?:【\s*(?:答案|正确答案|参考答案|标准答案)\s*】|\[\s*(?:答案|正确答案|参考答案|标准答案)\s*\]|(?:答案|正确答案|参考答案|标准答案)\s*[:：])\s*(.+)$/i);
         if (m) {
           const a = extractObjectiveAnswerFromText(m[2], true);
-          if (a.length) { return { number: m[1], answer: a, analysis: m[2].replace(/* 答案已单独记录后，删除解析首部重复的字母或对错答案及分隔符。 */ /^([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)\s*[。．.、，,；;：:]?/i, '').trim(), raw: line }; }
+          if (a.length) { return { number: m[1], answer: a, analysis: m[2].replace(/* 答案已单独记录后，删除解析首部重复的字母或对错答案及分隔符。 */ /^([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)\s*[。．.、，,；;：:]?/i, '').trim(), raw: line }; }
         }
 
         // 1.【解析】A。... / 1.解析：A。... / 1.分析：选D...
@@ -1419,7 +1416,7 @@
         }
 
         // 1.A.【解析】... / 1.A 解析... / 16.B352
-        m = line.match(/^\s*(?:第\s*)?(\d{1,4})\s*(?:题)?[.、．:：]\s*([A-Ga-g]{1,7})(?=$|[\s。．.、，,；;：:]|【|\[|解析|分析|\d)/i);
+        m = line.match(/^\s*(?:第\s*)?(\d{1,4})\s*(?:题)?[.、．:：]\s*([A-Ha-h]{1,8})(?=$|[\s。．.、，,；;：:]|【|\[|解析|分析|\d)/i);
         if (m) {
           const rest = line.slice(m[0].length).trim();
           return { number: m[1], answer: splitAnswer(m[2]), analysis: rest, raw: line };
@@ -1452,7 +1449,7 @@
         // 优先处理紧凑答案表：1【答案】D 2【答案】D 3【答案】B ...
         if ((inAnswerSection || /\d{1,4}\s*(?:题)?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】/.test(line)) && (line.match(/* 即便正文没有独立答案标题，只要单行明确出现带编号的答案标签也可识别紧凑答案表。 */ /【\s*(?:答案|正确答案|参考答案|标准答案)\s*】/g) || []).length >= 2) {
           // 将紧凑答案表中的题号、答案字母或判断符号按原顺序拆为独立条目。
-          const compactAnswerRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?\s*(?:[.、．:：])?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】\s*([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/gi;
+          const compactAnswerRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?\s*(?:[.、．:：])?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】\s*([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/gi;
           const compactHits = [];let cm;
           while ((cm = compactAnswerRe.exec(line))) { compactHits.push({ number: cm[1], ans: cm[2], index: cm.index }); }
 
@@ -1475,7 +1472,7 @@
         // 紧凑答案表：1【答案】D 2【答案】D 3【答案】B ...
         if (inAnswerSection || /\d{1,4}\s*(?:题)?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】/.test(line)) {
           // 兼容紧凑答案表作为编号解释的回退，一个明确答案也可独立入表。
-          const compactAnswerRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?\s*(?:[.、．:：])?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】\s*([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/gi;
+          const compactAnswerRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?\s*(?:[.、．:：])?\s*【\s*(?:答案|正确答案|参考答案|标准答案)\s*】\s*([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)/gi;
           const compactHits = [];let cm;
           while ((cm = compactAnswerRe.exec(line))) { compactHits.push({ number: cm[1], ans: cm[2], index: cm.index }); }
 
@@ -1492,7 +1489,7 @@
         // 答案区里的一行多个短答案：1.A 2.B 3.C（不接收数字答案，避免“2、3、5”解析文字误拆）
         if (inAnswerSection) {
           // 在答案区拆分一行多个带题号的短答案，不接收纯数字列表。
-          const pairRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?[.、．:：]\s*(?:【\s*(?:答案|正确答案|参考答案|标准答案|解析|答案解析|试题解析)\s*】\s*)?(?:答案|正确答案|参考答案|标准答案|解析|分析)?\s*[:：]?\s*(?:选\s*)?([A-Ga-g]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?=\s|$|[。．.、，,；;：:]|【|\[|\d{1,4}\s*[.、．:：])/gi;
+          const pairRe = /(?:第\s*)?(\d{1,4})\s*(?:题)?[.、．:：]\s*(?:【\s*(?:答案|正确答案|参考答案|标准答案|解析|答案解析|试题解析)\s*】\s*)?(?:答案|正确答案|参考答案|标准答案|解析|分析)?\s*[:：]?\s*(?:选\s*)?([A-Ha-h]{1,8}|对|错|正确|错误|√|✓|✔|×|X|x|T|F|True|False)(?=\s|$|[。．.、，,；;：:]|【|\[|\d{1,4}\s*[.、．:：])/gi;
           const hits = [];let m;
           while ((m = pairRe.exec(line))) { hits.push({ number: m[1], ans: m[2], index: m.index }); }
 
@@ -1550,7 +1547,7 @@
         if (isAnswerAnalysisEntryLine(line)) { continue; }
 
         // 过滤答案区以解析标题和选项字母开头的结论行。
-        if (/^(?:分析|解析|答|答案|详解|说明|思路|解题思路)\s*[:：]\s*(?:选\s*)?[A-Ga-g]/.test(line)) { continue; }
+        if (/^(?:分析|解析|答|答案|详解|说明|思路|解题思路)\s*[:：]\s*(?:选\s*)?[A-Ha-h]/.test(line)) { continue; }
 
         // 过滤明确以推导结论开头的答案提示，避免混入题干。
         if (/^(?:故|因此|所以|故而|因而)\s*(?:本题)?\s*(?:正确)?答案/.test(line)) { continue; }
@@ -1574,7 +1571,7 @@
         const ans = e.answer || [];
         if (q.type === 'judge') { return ans.some((a) => isJudgeSymbolAnswer(a) || ['A', 'B'].includes(String(a).toUpperCase())); }
 
-        if (['single', 'multiple'].includes(q.type)) { return ans.every((a) => /* 选择题的答案应只包含 A–G 字母选项。 */ /^[A-G]$/.test(String(a).toUpperCase())); }
+        if (['single', 'multiple'].includes(q.type)) { return ans.every((a) => /* 选择题的答案应只包含 A–H 字母选项。 */ /^[A-H]$/.test(String(a).toUpperCase())); }
 
         return true;
       };
@@ -1620,13 +1617,13 @@
 
         // eslint-disable-next-line prefer-template -- 外部值可能是对象，保留 + 的默认转换；输入类型受约束后移除此例外。
         const mergedImageOptionsV589 = extractInlineImageTokensV589((e.analysis || '') + ' ' + (e.raw || ''));
-        if (!(qs[idx].options || []).length && mergedImageOptionsV589.length >= 2 && (e.answer || []).some((a) => /* 有可对应的字母或数字答案时，才允许将解析里的多张图片还原为选项。 */ /^[A-G1-9]$/.test(String(a || '').trim()))) {
+        if (!(qs[idx].options || []).length && mergedImageOptionsV589.length >= 2 && (e.answer || []).some((a) => /* 有可对应的字母或数字答案时，才允许将解析里的多张图片还原为选项。 */ /^[A-H1-9]$/.test(String(a || '').trim()))) {
           qs[idx].options = imageTokensToChoiceOptionsV589(mergedImageOptionsV589);
         }
 
         qs[idx].answer = normalizeAnswer(e.answer, qs[idx].options || [], qs[idx].type);
         let mergedAnalysisV589 = e.analysis || qs[idx].analysis || '';
-        if (mergedImageOptionsV589.length >= 2) { mergedAnalysisV589 = stripAnswerPrefix(stripInlineImageTokensV589(mergedAnalysisV589)).replace(/* 图片提升为选项后，去掉只剩字母和分隔符的空解析。 */ /^[A-G]{1,7}[。．.、，,；;：:\s]*$/i, '').trim(); }
+        if (mergedImageOptionsV589.length >= 2) { mergedAnalysisV589 = stripAnswerPrefix(stripInlineImageTokensV589(mergedAnalysisV589)).replace(/* 图片提升为选项后，去掉只剩字母和分隔符的空解析。 */ /^[A-H]{1,8}[。．.、，,；;：:\s]*$/i, '').trim(); }
 
         qs[idx].analysis = formatAnswerAnalysisForReview(qs[idx].answer, mergedAnalysisV589);
         cursor = idx + 1;matched += 1;
@@ -1722,8 +1719,9 @@
       s = s.replace(/([。！？?；;）)\]】]|\S)([一二三四五六七八九十]+[、.．:：]\s*(?:言语|语言|数学|数量|图形|逻辑|判断推理|资料分析|材料分析)[^\n]{0,40})/g, '$1\n$2');
       // 合并被 Word 排版空格拆开的两位题号，限于行首且后跟题号标点。
       s = s.replace(/(^|\n)\s*(\d)\s+(\d)([.．、])/g, '$1$2$3$4');
-      // 当编号后提供题干或图片证据时，为同行中粘连的下一题恢复换行。
-      s = s.replace(/([^\n\d])((?:\d{1,3}|[【[]\s*\d{1,3}\s*[】\]])\s*[.．、]?\s*(?=(?:从所给|根据|有着|市场|所谓|每个|某|甲|乙|超市|草地|连接|左边|下列|海洋|有医学|在一次|以下|我国|截至|如按|2010年|2011年|[\u4e00-\u9fa5]|!|\[\[DOCX_IMAGE_)))/g, '$1\n$2');
+      // 当编号后提供题干或图片证据时，为同行中粘连的下一题恢复换行；材料导语内的题号范围属于同一句。
+      s = s.replace(/回答\s*(?:第\s*)?\d{1,4}\s*(?:题)?\s*[-~～—–至到]\s*(?:第\s*)?\d{1,4}\s*题|([^\n\d])((?:\d{1,3}|[【[]\s*\d{1,3}\s*[】\]])\s*[.．、]?\s*(?=(?:从所给|根据|有着|市场|所谓|每个|某|甲|乙|超市|草地|连接|左边|下列|海洋|有医学|在一次|以下|我国|截至|如按|2010年|2011年|[\u4e00-\u9fa5]|!|\[\[DOCX_IMAGE_)))/g, (match, before, number) => (number ? `${before}\n${number}` : match));
+
       // 让图片占位符有清晰行边界，区分题干材料和独立选项。
       s = s.replace(/(\[\[DOCX_IMAGE_\d+\]\])/g, '\n$1\n');
       return s.split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
@@ -1769,21 +1767,21 @@
       const map = {};const analysis = {};const s = String(text || '').replace(/* 压缩段内连续空白，兼容答案项在文档中被软换行。 */ /\s+/g, ' ');
       const put = (inputN, inputA, tail = '') => {
         let n = inputN;
-        let a = inputA;n = Number(n);a = String(a || '').trim().toUpperCase();if (n && /* 仅把合法 A–G 短序列写入答案映射，正文留给解析。 */ /^[A-G]{1,7}$/.test(a)) { map[n] = a.split(''); if (tail) { analysis[n] = String(tail || '').trim(); } }
+        let a = inputA;n = Number(n);a = String(a || '').trim().toUpperCase();if (n && /* 仅把合法 A–H 短序列写入答案映射，正文留给解析。 */ /^[A-H]{1,8}$/.test(a)) { map[n] = a.split(''); if (tail) { analysis[n] = String(tail || '').trim(); } }
       };
 
       let m;
       const patterns = [
-        /* 有标点的编号后跟单个选项并紧接下一个数字，兼容紧凑串排。 */ /(\d{1,3})\s*[.．、]\s*([A-G])\s*(?=\d|\s*\d)/gi,
-        /* 选项直接连着中文解析时，以中文开头确认单字母答案结束。 */ /(\d{1,3})\s*[.．、]?\s*([A-G])(?=[\u4e00-\u9fa5])/gi,
-        /* 选项后的空白及中文或罗马数字可界定解析开始。 */ /(\d{1,3})\s*[.．、]?\s*([A-G])\s+(?=[\u4e00-\u9fa5ⅠⅡⅢⅣIVX])/gi,
-        /* 选项组以“解析”标识或标点后的中文正文为边界。 */ /(\d{1,3})\s*[.．、]?\s*([A-G]{1,7})\s*(?=[.．、。\s]*[【[]?\s*(?:解析|答案解析|试题解析)|[.．、。]\s*[\u4e00-\u9fa5])/gi,
-        /* 有明确括号解析标题时，同时收集其选项答案和一小段解释正文。 */ /(\d{1,3})\s*[.．、]\s*[【[]\s*(?:解析|答案解析|试题解析)\s*[】\]]\s*([A-G]{1,7})([^\d]{0,180})/gi,
-        /* 带括号答案标题的编号项可携带明确的答案和解释尾部。 */ /(\d{1,3})\s*[.．、]?\s*[【[]\s*(?:答案|正确答案|参考答案|标准答案)\s*[】\]]\s*[:：]?\s*([A-G]{1,7})([^\d]{0,180})/gi,
-        /* 兼容同一答案标题省略括号而以冒号引出正文的形式。 */ /(\d{1,3})\s*[.．、]?\s*(?:答案|正确答案|参考答案|标准答案)\s*[:：]?\s*([A-G]{1,7})([^\d]{0,180})/gi,
-        /* 编号和字母没有标题时，要求随后出现解析、结论提示或行尾。 */ /(\d{1,3})\s*[.．、]\s*([A-G]{1,7})\s*(?=(?:[【[]\s*解析|解析|分析|故|本题|选|$))/gi,
-        /* 直接兼容“题号【答案】字母”形式。 */ /(\d{1,3})\s*【\s*答案\s*】\s*([A-G]{1,7})/gi,
-        /* 最后的紧凑回退要求下一个可识别的编号答案对或文本结束。 */ /(\d{1,3})\s*[.．、]?\s*([A-G])\s*(?=(?:\d{1,3}\s*[.．、]?\s*[A-G]|$))/gi,
+        /* 有标点的编号后跟单个选项并紧接下一个数字，兼容紧凑串排。 */ /(\d{1,3})\s*[.．、]\s*([A-H])\s*(?=\d|\s*\d)/gi,
+        /* 选项直接连着中文解析时，以中文开头确认单字母答案结束。 */ /(\d{1,3})\s*[.．、]?\s*([A-H])(?=[\u4e00-\u9fa5])/gi,
+        /* 选项后的空白及中文或罗马数字可界定解析开始。 */ /(\d{1,3})\s*[.．、]?\s*([A-H])\s+(?=[\u4e00-\u9fa5ⅠⅡⅢⅣIVX])/gi,
+        /* 选项组以“解析”标识或标点后的中文正文为边界。 */ /(\d{1,3})\s*[.．、]?\s*([A-H]{1,8})\s*(?=[.．、。\s]*[【[]?\s*(?:解析|答案解析|试题解析)|[.．、。]\s*[\u4e00-\u9fa5])/gi,
+        /* 有明确括号解析标题时，同时收集其选项答案和一小段解释正文。 */ /(\d{1,3})\s*[.．、]\s*[【[]\s*(?:解析|答案解析|试题解析)\s*[】\]]\s*([A-H]{1,8})([^\d]{0,180})/gi,
+        /* 带括号答案标题的编号项可携带明确的答案和解释尾部。 */ /(\d{1,3})\s*[.．、]?\s*[【[]\s*(?:答案|正确答案|参考答案|标准答案)\s*[】\]]\s*[:：]?\s*([A-H]{1,8})([^\d]{0,180})/gi,
+        /* 兼容同一答案标题省略括号而以冒号引出正文的形式。 */ /(\d{1,3})\s*[.．、]?\s*(?:答案|正确答案|参考答案|标准答案)\s*[:：]?\s*([A-H]{1,8})([^\d]{0,180})/gi,
+        /* 编号和字母没有标题时，要求随后出现解析、结论提示或行尾。 */ /(\d{1,3})\s*[.．、]\s*([A-H]{1,8})\s*(?=(?:[【[]\s*解析|解析|分析|故|本题|选|$))/gi,
+        /* 直接兼容“题号【答案】字母”形式。 */ /(\d{1,3})\s*【\s*答案\s*】\s*([A-H]{1,8})/gi,
+        /* 最后的紧凑回退要求下一个可识别的编号答案对或文本结束。 */ /(\d{1,3})\s*[.．、]?\s*([A-H])\s*(?=(?:\d{1,3}\s*[.．、]?\s*[A-H]|$))/gi,
       ];
       patterns.forEach((re) => {
         while ((m = re.exec(s))) { put(m[1], m[2], m[3] || ''); }
@@ -1902,10 +1900,10 @@
     function extractInlineAnswerFromRecruitmentSegment(seg) {
       const s = String(seg || '');let m;
       // 识别“选 X”以及带简写“答”的单选结论。
-      m = s.match(/(?:答\s*[:：]?\s*)?选\s*([A-G])/i);if (m) { return [m[1].toUpperCase()]; }
+      m = s.match(/(?:答\s*[:：]?\s*)?选\s*([A-H])/i);if (m) { return [m[1].toUpperCase()]; }
 
       // 兼容明确答案标题后紧随的一个或多个字母选项。
-      m = s.match(/(?:答案|正确答案|参考答案)\s*[:：]?\s*([A-G]{1,7})/i);if (m) { return m[1].toUpperCase().split(''); }
+      m = s.match(/(?:答案|正确答案|参考答案)\s*[:：]?\s*([A-H]{1,8})/i);if (m) { return m[1].toUpperCase().split(''); }
 
       return [];
     }
@@ -2033,12 +2031,12 @@
 
       const inlineAnalysisV58915 = splitRecruitmentInlineAnalysisV58915(raw);
       // 从题干移除已提取的“选 X”提示，避免泄露答案。
-      raw = inlineAnalysisV58915.body.replace(/(?:答\s*[:：]?\s*)?选\s*[A-G]\s*[，,。；;]?/ig, '').trim();
+      raw = inlineAnalysisV58915.body.replace(/(?:答\s*[:：]?\s*)?选\s*[A-H]\s*[，,。；;]?/ig, '').trim();
       const split = splitRecruitmentOptions(raw);
       let question = split.question || raw;
       let options = mergeDuplicateOptions(repairRecruitmentEmbeddedOptions(split.options || []));
       const movedMedia = moveRecruitmentOptionImagesToQuestion(question, options);question = movedMedia.question;options = movedMedia.options;
-      if ((!/* 无实质文字的题干可进入图片选项兜底。 */ /\S/.test(question) || /* 题干含 Word 图片占位时也可进入同一路径。 */ /\[\[DOCX_IMAGE_\d+\]\]/.test(question)) && options.length < 2 && ans.some((a) => /* 至少有一个明确字母答案才补足图片题的可作答选项。 */ /^[A-G]$/.test(a))) {
+      if ((!/* 无实质文字的题干可进入图片选项兜底。 */ /\S/.test(question) || /* 题干含 Word 图片占位时也可进入同一路径。 */ /\[\[DOCX_IMAGE_\d+\]\]/.test(question)) && options.length < 2 && ans.some((a) => /* 至少有一个明确字母答案才补足图片题的可作答选项。 */ /^[A-H]$/.test(a))) {
         options = ['A', 'B', 'C', 'D'].map((k) => ({ key: k, text: k }));
       }
 
@@ -2138,7 +2136,7 @@
         while ((m = re.exec(s))) {
           const idx = m.index + (m[1] ? m[1].length : 0);const after = s.slice(re.lastIndex, re.lastIndex + 50);
           // 排除答案、解析及紧随字母选项的解析提示，保留真正题干候选。
-          if (/^\\s*(?:【\\s*(?:答案|解析)|答案|解析|[A-G]\\s*[.．、]?\\s*【\\s*解析)/.test(after)) { continue; }
+          if (/^\\s*(?:【\\s*(?:答案|解析)|答案|解析|[A-H]\\s*[.．、]?\\s*【\\s*解析)/.test(after)) { continue; }
 
           hit = { idx, bodyStart: re.lastIndex, number: Number(n) };break;
         }
@@ -2470,7 +2468,7 @@
         const section = [hit.entry.volume, hit.entry.chapter, hit.entry.group].filter(Boolean).join(' / ');
         segments.push(`第${i + 1}题：按${section ? '分区 + ' : ''}原始题号回填答案${options.length > (q.options || []).length ? '与缺失选项' : ''}`);
         let analysis = hit.entry.analysis || q.analysis || '';
-        if (imageOptions.length >= 2) { analysis = stripAnswerPrefix(stripInlineImageTokensV589(analysis)).replace(/* 图片移入选项时去掉解析里只剩字母和间隔符的残文。 */ /^[A-G]{1,7}[。．.、，,；;：:\s]*$/i, '').trim(); }
+        if (imageOptions.length >= 2) { analysis = stripAnswerPrefix(stripInlineImageTokensV589(analysis)).replace(/* 图片移入选项时去掉解析里只剩字母和间隔符的残文。 */ /^[A-H]{1,8}[。．.、，,；;：:\s]*$/i, '').trim(); }
 
         return normalizeQuestion({ ...q, options, answer, analysis: formatAnswerAnalysisForReview(answer, analysis) }, i);
       });
@@ -2569,7 +2567,7 @@
       if (!raw || hasStrongQuestionNo(raw) || isOptionLine(raw) || isAnswerLine(raw) || isAnalysisLine(raw)) { return null; }
 
       // 识别阅读共享资料后答指定连续题号范围的导语，保留同行材料开头。
-      let m = raw.match(/^(?:请\s*)?(?:阅读|根据)\s*(?:以下|下列|上述|给定)?\s*(?:统计资料|资料|材料|图表|病例|案例|病历)[\s，,：:]*(?:并\s*)?(?:回答|完成|解答|作答)\s*(?:第\s*)?(\d{1,4})\s*(?:题)?\s*[-~～—–至到]\s*(?:第\s*)?(\d{1,4})\s*题\s*[：:]?\s*(.*)$/i);
+      let m = raw.match(/^(?:请\s*)?(?:阅读|根据)\s*(?:以下|下列|上述|给定)?\s*(?:统计资料|资料|材料|图表|病例|案例|病历)[\s，,：:]*(?:并\s*)?(?:回答|完成|解答|作答)\s*(?:第\s*)?(\d{1,4})\s*(?:题)?\s*[-~～—–至到]\s*(?:第\s*)?(\d{1,4})\s*题\s*[：:。.]?\s*(.*)$/i);
       if (m) {
         const start = Number(m[1]) || 0; const end = Number(m[2]) || 0;
         if (start > 0 && end >= start && end - start < 200) { return { kind: 'range', label: '共用材料', rangeStart: start, rangeEnd: end, lead: String(m[3] || '').trim() }; }
@@ -2750,9 +2748,69 @@
     }
 
     /* SHIROHA_WEB_V37_7_SHARED_STEM_MATERIAL_FALLBACK_END */
+    // 同类结束标记缺失时，后续同类开始标记也不可能闭合，避免对长文重复扫描余下文本。
+    function* importLayoutBlocks(text) {
+      const openings = /* 仅定位代码或表格的开始标记，由同类结束标记确定实际保护范围。 */ /```|【DOCX表格开始】/g;
+      const missingClosings = new Set();
+      let match;
+      while ((match = openings.exec(text))) {
+        const opening = match[0];
+        const closing = opening === '```' ? opening : '【DOCX表格结束】';
+        if (missingClosings.has(closing)) { continue; }
+
+        const closeAt = text.indexOf(closing, openings.lastIndex);
+        if (closeAt < 0) {
+          missingClosings.add(closing);
+          continue;
+        }
+
+        openings.lastIndex = closeAt + closing.length;
+        yield { start: match.index, end: openings.lastIndex, opening, closing };
+      }
+    }
+
+    // 各候选策略会重切题号和选项；完整材料先作为一个字段识别，保留真实行数。
+    function protectImportLayoutBlocks(text) {
+      const blocks = new Map();
+      const pieces = [];
+      let hiddenLines = 0;
+      let cursor = 0;
+      for (const range of importLayoutBlocks(text)) {
+        const marker = `${range.opening}\uE000${blocks.size}${range.closing}`;
+        const block = text.slice(range.start, range.end);
+        pieces.push(text.slice(cursor, range.start), marker);
+        blocks.set(marker, block);
+        cursor = range.end;
+        hiddenLines += block.split('\n').filter((line) => line.trim()).length - 1;
+      }
+
+      const source = blocks.size ? pieces.join('') + text.slice(cursor) : text;
+      // 原文中形似标记的完整材料也会单独编号；一次替换即可恢复，不能递归解释还原后的文字。
+      const restoreText = (value) => value.replace(/* 仅展开这次导入生成的完整代码或表格引用。 */ /```\uE000\d+```|【DOCX表格开始】\uE000\d+【DOCX表格结束】/g, (marker) => blocks.get(marker) ?? marker);
+
+      // 富文本、逐空答案及招聘题的 Symbol 选项副本都可能携带材料。
+      const restoreValue = (value) => {
+        if (typeof value === 'string') { return restoreText(value); }
+
+        if (Array.isArray(value)) { return value.map(restoreValue); }
+
+        if (!value || typeof value !== 'object') { return value; }
+
+        const restored = { ...value };
+        for (const key of Reflect.ownKeys(restored)) { restored[key] = restoreValue(restored[key]); }
+
+        return restored;
+      };
+
+      return { source, hiddenLines, hasBlocks: blocks.size > 0, restoreText, restoreValue };
+    }
+
+    // 将用户原文分别交给所选策略，按解析质量选择最终题目并发布本轮诊断。
     function parseTextQuestions(text, strategy = 'auto', publishReport = () => {}) {
-      const original = String(text || '');
+      const layout = protectImportLayoutBlocks(normalizeJsonMultilineTextV5910(text));
+      const original = layout.source;
       const profile = analyzeQuestionTextProfile(original);
+      profile.lineCount += layout.hiddenLines;
       let sharedStemGroupsV377 = [];
       try { sharedStemGroupsV377 = detectSharedStemGroupsV377(original); } catch (e) { warnDev('共用题干/材料识别失败，继续使用标准解析。', e); }
 
@@ -2987,7 +3045,20 @@
       profile.sharedStemDetectedGroups = sharedStemGroupsV377.length;
       profile.sharedStemAppliedGroups = sharedStemExpansionV377.appliedGroups || 0;
       profile.sharedStemAppliedChildren = sharedStemExpansionV377.appliedChildren || 0;
-      const finalQuestions = repairDocxTablePromptSplitQuestions(best.questions || []).map(sanitizeQuestionOptionsForDocxBoundariesV583).map((q, i) => normalizeQuestion(q, i)).filter((q) => q.question);
+      const restoredLocations = layout.hasBlocks && standardSourceDetailedV58910 && locateQuestionBlocksV58910(
+        layout.restoreText(standardSourceDetailedV58910.sourceText),
+        standardSourceDetailedV58910.blocks.map((block) => ({ ...block, lines: block.lines.map(layout.restoreText) })),
+      );
+      const finalQuestions = repairDocxTablePromptSplitQuestions(best.questions || []).map(sanitizeQuestionOptionsForDocxBoundariesV583).map(/* 根据展开后的原文定位修复区间，避免后续题目的位置仍按短标记计算。 */ (q, i) => {
+        const restored = layout.hasBlocks ? layout.restoreValue(q) : q;
+        const meta = getSourceMetaV58910(restored);
+        if (meta && restoredLocations) {
+          meta.sourceStart = restoredLocations[meta.sourceBlockStart]?.sourceStart ?? meta.sourceStart;
+          meta.sourceEnd = restoredLocations[meta.sourceBlockEnd]?.sourceEnd ?? meta.sourceEnd;
+        }
+
+        return normalizeQuestion(restored, i);
+      }).filter((q) => q.question);
       const stats = countTypes(finalQuestions || []);
       const profileBits = [];
       if (profile.hasVolumeHeading) { profileBits.push('检测到分卷'); }
@@ -3034,7 +3105,7 @@
         hasVolumeHeading: lines.some(isVolumeHeading) || /* 兼容年份加卷号连写的试卷标题，补充独立卷标题检测。 */ /202\d年.*(?:试卷|考试).*?[·._-]?[一二三四五六七八九十0-9]+卷/.test(t),
         hasTypeSections: lines.some((l) => !!getHeadingType(l)),
         repeatedQuestionNumbers: repeated,
-        inlineOptionLikely: /* 分号隔开的后续选项可指示题干和选项在同一行。 */ /[A-Ga-g]\s*[、.．:：]?[^\n]{1,50}[;；]\s*[B-Gb-g]\s*[、.．:：]?/.test(t) || /* 没有分号时仍可用相邻带标点的选项标签判断行内结构。 */ /[A-Ga-g][、.．:：][^\n]{1,50}[B-Gb-g][、.．:：]/.test(t),
+        inlineOptionLikely: /* 分号隔开的后续选项可指示题干和选项在同一行。 */ /[A-Ha-h]\s*[、.．:：]?[^\n]{1,50}[;；]\s*[B-Hb-h]\s*[、.．:：]?/.test(t) || /* 没有分号时仍可用相邻带标点的选项标签判断行内结构。 */ /[A-Ha-h][、.．:：][^\n]{1,50}[B-Hb-h][、.．:：]/.test(t),
         inlineAnswerLikely: /* 答案标题和冒号出现在括号后，是原文含行内答案的证据。 */ /[【[（(]\s*(?:答案|正确答案|参考答案|标准答案)\s*[:：]/.test(t),
         hasAnswerAnalysisSection: hasAnswerAnalysisSignal(t),
         expectedByHeadings: estimateExpectedQuestionCount(t),
@@ -3135,8 +3206,8 @@
     function isDocxTableArtifactOptionV583(option) {
       const key = String(option?.key || option?.label || '').trim().toUpperCase();
       const t = String(option?.text || '');
-      // 只把标准 A–D 之后的 E–G 选项纳入表格残片检查。
-      if (!/^[E-GF]$/.test(key)) { return false; }
+      // 只把标准 A–D 之后的 E–H 选项纳入表格残片检查。
+      if (!/^[E-H]$/.test(key)) { return false; }
 
       return /* 管道符表明疑似 Markdown 表格单元格。 */ /\|/.test(t) && /* 方差、残差或回归统计字段进一步确认正文来自数据表格。 */ /(?:Significance|回归分析|残差|总计|df|SS|MS|---|方差)/i.test(t);
     }
@@ -3202,9 +3273,9 @@
     function forceSplitCompactText(text) {
       let s = String(text || '');
       // 行尾 A 段紧接下一行 B 时保留句末标点与选项之间的分界。
-      s = s.replace(/([。？！?])\s*(?=A\s*[^A-G\n]{1,80}\s*[\n\r]+\s*B\s*[、.．:：\s])/g, '$1 ');
+      s = s.replace(/([。？！?])\s*(?=A\s*[^A-H\n]{1,80}\s*[\n\r]+\s*B\s*[、.．:：\s])/g, '$1 ');
       // 行内出现 A 段继而 B 标签时，在 A 前恢复独立选项换行。
-      s = s.replace(/([^\n])\s+(?=A\s*[^A-G\n]{1,80}\s*B\s*[、.．:：])/g, '$1\n');
+      s = s.replace(/([^\n])\s+(?=A\s*[^A-H\n]{1,80}\s*B\s*[、.．:：])/g, '$1\n');
       return preSplitVolumeAndCompactQuestions(s);
     }
 
@@ -3212,7 +3283,7 @@
     function preferLeadingStandaloneOptionV58923(line, rich) {
       const raw = String(line || '').trim();
       // 读取筛选标记、可选括号或标点形式的首个字母选项。
-      const leadMatch = raw.match(/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*([A-Ga-g])\s*[）)]|([A-Ga-g])\s*[、.．:：，,])\s*(.*)$/);
+      const leadMatch = raw.match(/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*([A-Ha-h])\s*[）)]|([A-Ha-h])\s*[、.．:：，,])\s*(.*)$/);
       if (!leadMatch || !rich || !Array.isArray(rich.options) || rich.options.length < 2) { return false; }
 
       const lead = normalizeOptionKey(leadMatch[1] || leadMatch[2]);
@@ -3257,9 +3328,9 @@
 
       const body = numbered[1] || '';
       // 统计带分隔标点的明确选项标签。
-      const explicit = (body.match(/(?:^|[\s；;，,、])(?:[A-G])\s*[、.．:：]/g) || []).length;
+      const explicit = (body.match(/(?:^|[\s；;，,、])(?:[A-H])\s*[、.．:：]/g) || []).length;
       // 额外统计直接连中文文本、没有标点的候选字母。
-      const noSeparator = (body.match(/(?:^|[\s；;，,、])(?:[A-G])(?=[\u4e00-\u9fa5])/g) || []).length;
+      const noSeparator = (body.match(/(?:^|[\s；;，,、])(?:[A-H])(?=[\u4e00-\u9fa5])/g) || []).length;
       return explicit + noSeparator < 2;
     }
 
@@ -3267,10 +3338,34 @@
       return !currentType && contextualType;
     }
 
+    // 题号和选项判定只看非空行，空行随下一段携带，写回题干时才能恢复段落与代码排版。
+    function splitImportContentLines(text) {
+      const lines = [];
+      let paragraphBreaks = '';
+      for (const line of text.split('\n')) {
+        if (line.trim()) {
+          lines.push(`${paragraphBreaks}${line}`);
+          paragraphBreaks = '';
+        } else {
+          paragraphBreaks += `${line}\n`;
+        }
+      }
+
+      return lines;
+    }
+
+    // 题号、题型和答案标签可从正文删除，原行两边用于排版的空白仍属于题干。
+    function stemLineWithLayout(raw, content) {
+      const text = raw.trim();
+      const start = raw.indexOf(text);
+      return `${raw.slice(0, start)}${content}${raw.slice(start + text.length)}`;
+    }
+
     // 解析含卷、题型分区和答案表的文档，按先遇到的字段更新当前题目。
     function parseStructuredExamText(text) {
       const s = repairDocxLostQuestionNumberLines(normalizeImportText(text));
-      const lines = s.split('\n').map((x) => x.trim()).filter(Boolean);
+      const sourceLines = splitImportContentLines(s);
+      const lines = sourceLines.map((line) => line.trim());
       const questions = []; let currentType = ''; let currentVolume = ''; let current = null; let collectingAnalysis = false;let collectingSubjectiveAnswerV58917 = false;
       const hasPendingAnalysis = () => current && collectingAnalysis;
 
@@ -3278,7 +3373,8 @@
       const flush = () => {
         if (!current) { return; }
 
-        const stem = stripLeadingQuestionTypeLabelV592((current.questionLines || []).join(' ').replace(/* 预览题干合并分行时折叠排版空白，保留原先检测的题型标签。 */ /\s+/g, ' ').trim());
+        // 表格逐行分隔单元格，预览题干与后续保存须保留同一份段落边界。
+        const stem = stripLeadingQuestionTypeLabelV592((current.questionLines || []).join('\n'));
         const mergedOptions = mergeDuplicateOptions(repairEmbeddedOptions(current.options || [])).filter((o) => o.text);
         let answer = [...(current.answer || [])];
         const groupType = mapType(current.group || '');
@@ -3311,7 +3407,7 @@
       const beginQuestion = (number, lineAfterNo) => {
         flush();
         current = { number, questionLines: [], options: [], answer: [], analysisLines: [], subjectiveAnswerLinesV58917: [], group: currentType, volume: currentVolume, type: mapType(currentType) || '', explicitType: false };
-        if (lineAfterNo) { current.questionLines.push(lineAfterNo.trim()); }
+        if (lineAfterNo) { current.questionLines.push(lineAfterNo); }
       };
 
       for (let i = 0;i < lines.length;i += 1) {
@@ -3351,12 +3447,12 @@
           if (hasPendingAnalysis()) { current.analysisLines.push(after);collectingAnalysis = false; }
 
           // 兼容单个编号答案后自带明确的解析标签。
-          const combinedM = after.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*(?:【解析】\s*(.*))?$/);
+          const combinedM = after.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*(?:【解析】\s*(.*))?$/);
           if (combinedM) {
             flush();current = { number: Number(combinedM[1]), questionLines: [], options: [], answer: splitAnswerByType(combinedM[2], currentType || ''), analysisLines: combinedM[3] ? [combinedM[3].trim()] : [], group: currentType, volume: currentVolume, type: mapType(currentType) || '' };collectingAnalysis = !!combinedM[3];
           } else {
             // 从紧凑答案表提取编号和选项，答案后应为新标记或行尾。
-            const compactReg = /(\d{1,4})\s*[.、．]\s*([A-Ga-g]{1,7})\s*(?=【|$)/g;let cm;const pairs = [];
+            const compactReg = /(\d{1,4})\s*[.、．]\s*([A-Ha-h]{1,8})\s*(?=【|$)/g;let cm;const pairs = [];
             while ((cm = compactReg.exec(after)) !== null) { pairs.push({ no: Number(cm[1]), ans: cm[2] }); }
 
             if (pairs.length) {
@@ -3376,7 +3472,7 @@
         }
 
         // Handle 解析 continuation lines (e.g., 2．【解析】C。explanation)
-        const analysisNum = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【解析】\s*([A-Ga-g]{1,7})\s*[。.]?\s*(.*)$/);
+        const analysisNum = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【解析】\s*([A-Ha-h]{1,8})\s*[。.]?\s*(.*)$/);
         if (analysisNum) {
           if (hasPendingAnalysis()) { current.analysisLines.push(line);collectingAnalysis = false; } else { flush();current = { number: Number(analysisNum[1]), questionLines: [], options: [], answer: splitAnswerByType(analysisNum[2], currentType || ''), analysisLines: analysisNum[3] ? [analysisNum[3].trim()] : [], group: currentType, volume: currentVolume, type: mapType(currentType) || '' };collectingAnalysis = !!analysisNum[3]; }
 
@@ -3384,7 +3480,7 @@
         }
 
         // Handle combined 【答案】...【解析】... format (e.g., 21.【答案】C【解析】explanation)
-        const combined = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【答案】\s*([A-Ga-g]{1,7})\s*【解析】\s*(.*)$/);
+        const combined = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【答案】\s*([A-Ha-h]{1,8})\s*【解析】\s*(.*)$/);
         if (combined) {
           flush();
           current = { number: Number(combined[1]), questionLines: [], options: [], answer: splitAnswerByType(combined[2], currentType || ''), analysisLines: combined[3] ? [combined[3].trim()] : [], group: currentType, volume: currentVolume, type: mapType(currentType) || '' };
@@ -3393,11 +3489,11 @@
         }
 
         // Handle compact multi-answer lines (e.g., 1.A    2.B    3.C)
-        const compactPairs = line.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*(?:【解析】\s*[^\d]*?)?(?=\s+\d{1,4}\s*[.、．]|\s*$)/);
+        const compactPairs = line.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*(?:【解析】\s*[^\d]*?)?(?=\s+\d{1,4}\s*[.、．]|\s*$)/);
         // 只有同一行明确出现多个编号字母对时，才按短答案表分拆。
-        if (compactPairs && /\d{1,4}\s*[.、．]\s*[A-Ga-g]{1,7}.*\d{1,4}\s*[.、．]\s*[A-Ga-g]{1,7}/.test(line)) {
+        if (compactPairs && /\d{1,4}\s*[.、．]\s*[A-Ha-h]{1,8}.*\d{1,4}\s*[.、．]\s*[A-Ha-h]{1,8}/.test(line)) {
           // 提取同一短答案表中的编号、选项和可选解析，以下一题或行尾结束。
-          const compactReg = /(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*(?:【解析】\s*([^\d]*?))?(?=\s+\d{1,4}\s*[.、．]|\s*$)/g;let cm;const pairs = [];
+          const compactReg = /(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*(?:【解析】\s*([^\d]*?))?(?=\s+\d{1,4}\s*[.、．]|\s*$)/g;let cm;const pairs = [];
           while ((cm = compactReg.exec(line)) !== null) { pairs.push({ no: Number(cm[1]), ans: cm[2], analysis: (cm[3] || '').trim() }); }
 
           if (hasPendingAnalysis()) { collectingAnalysis = false; }
@@ -3417,7 +3513,8 @@
         const numberedStemRichFalsePositiveV58923 = isNumberedQuestionRichOptionFalsePositiveV58923(line, boundaryRichV58923);
         const optionLike = narrativeEnumerationV58923 ? false : (isOptionLine(line) || (!numberedStemRichFalsePositiveV58923 && !!boundaryRichV58923) || splitInlineOptions(line).length >= 2);
         if (qm && !optionLike) {
-          beginQuestion(Number(qm[1] || qm[2]), stripLeadingQuestionTypeLabelV592(qm[3] || ''));
+          const firstLine = stripLeadingQuestionTypeLabelV592(qm[3] || '');
+          beginQuestion(Number(qm[1] || qm[2]), firstLine && stemLineWithLayout(sourceLines[i], firstLine));
           if (forcedLineTypeV592 && current) { current.type = forcedLineTypeV592;current.explicitType = true; }
 
           continue;
@@ -3445,7 +3542,7 @@
           const stripped = line.replace(/^(?:【|\[)?\s*(?:正确答案|参考答案|标准答案|答案解析|答案|参考要点|答题要点|Answer|Correct\s*answer)\s*(?:】|\])?\s*[:：]?\s*/i, '').trim();
           const answerTypeV592 = current.type || contextualTypeV592 || '';
           // 识别答案行自带的编号、字母答案和解析段。
-          const ca = stripped.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*【解析】\s*(.*)$/);
+          const ca = stripped.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*【解析】\s*(.*)$/);
           if (ca) { current.answer = splitAnswerByType(ca[2], answerTypeV592);current.analysisLines = [ca[3].trim()];collectingAnalysis = true; } else {
             current.answer = splitAnswerByType(stripped, answerTypeV592);if (!current.type && answerTypeV592) { current.type = answerTypeV592; }
 
@@ -3489,7 +3586,7 @@
 
         const bareEnglishStemWithoutQuestionV5982 = !(current.questionLines || []).length && !(current.options || []).length && isBareEnglishStemStartV5982(line);
         // 兼容括号、字母和数字选项，以及前面可能自带的勾选标记。
-        const om = bareEnglishStemWithoutQuestionV5982 ? null : line.match(/^\s*([oOxXuUyYvV√✔✓])?\s*(?:[（(]\s*([A-Ga-g1-90])\s*[）)]|([A-Ga-g0])\s*(?:[、.．:：，,]|\s+))\s*(.*)$/);
+        const om = bareEnglishStemWithoutQuestionV5982 ? null : line.match(/^\s*([oOxXuUyYvV√✔✓])?\s*(?:[（(]\s*([A-Ha-h1-90])\s*[）)]|([A-Ha-h0])\s*(?:[、.．:：，,]|\s+))\s*(.*)$/);
         if (om) {
           const key = normalizeOptionKey(om[2] || om[3]); let txt = (om[4] || '').trim();
           if (om[1] || hasCorrectMark(txt)) { current.answer.push(key);txt = removeCorrectMark(txt); }
@@ -3504,7 +3601,7 @@
         if (current.options.length) {
           current.options[current.options.length - 1].text = (`${current.options[current.options.length - 1].text} ${line}`).trim();
         } else {
-          current.questionLines.push(line);
+          current.questionLines.push(stemLineWithLayout(sourceLines[i], line));
         }
       }
 
@@ -3515,7 +3612,7 @@
     // 将试卷先按卷切分，再分别交给结构化解析器，以保留跨卷重号。
     function parseByVolumeAndSections(text) {
       const s = preSplitVolumeAndCompactQuestions(repairDocxLostQuestionNumberLines(normalizeImportText(text)));
-      const lines = s.split('\n').map((x) => x.trim()).filter(Boolean);
+      const lines = splitImportContentLines(s);
       const blocks = [];let volume = '';let group = '';let section = [];
       // 解析当前卷的累计行，并对各题保留所属卷标签。
       const flush = () => {
@@ -3529,14 +3626,15 @@
         }
       };
 
-      for (const line of lines) {
+      for (const raw of lines) {
+        const line = raw.trim();
         if (isVolumeHeading(line)) { flush();volume = getVolumeLabel(line);group = '';continue; }
 
         const h = getHeadingType(line);if (h) { flush();group = h;continue; }
 
         if (isImportNoiseLine(line)) { continue; }
 
-        section.push(line);
+        section.push(raw);
       }
 
       flush();
@@ -3574,7 +3672,7 @@
         .replace(/* 去掉残留回车，使换行处理统一使用 LF。 */ /\r/g, '')
         .replace(/* 将不换行空格还原为常规空格。 */ /\u00a0/g, ' ')
         .replace(/* 编辑器插入的零宽字符和 BOM 不应妨碍行首题号匹配。 */ /[\u200b\ufeff]/g, '')
-        .replace(/* 将 Word 排版生成的全角 A–G 字母转回选项识别使用的半角。 */ /[Ａ-Ｇａ-ｇ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+        .replace(/* 将 Word 排版生成的全角 A–H 字母转回选项识别使用的半角。 */ /[Ａ-Ｈａ-ｈ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
         .replace(/* 将全角数字转回半角，保持题号解析兼容。 */ /[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     }
 
@@ -3721,8 +3819,8 @@
       // 增强：避免把选项值“A. 1.O m / B.1.2 m”里的“1.O”误认为新题号。
       s = s.replace(/([^\n])\s+((?:第\s*)?\d{1,4}\s*(?:题)?[、.．:：]\s*(?!\s*\d)(?!mm|cm|m|MPa|bar|kg|℃|%))/gi, /* 检查粘连编号前后的选项和测量值证据，避免把 OCR 小数当成题号。 */ (m, prev, next, offset, full) => {
         const before = full.slice(Math.max(0, offset - 8), offset + 1);
-        // 保留前面有 A–G 选项标签的数字或单位描述。
-        if (/[A-Ga-g0]\s*[、.．:：]\s*$/.test(before)) { return `${prev} ${next}`; }
+        // 保留前面有 A–H 选项标签的数字或单位描述。
+        if (/[A-Ha-h0]\s*[、.．:：]\s*$/.test(before)) { return `${prev} ${next}`; }
 
         // 保留 OCR 中小数点后错识为字母 O 或 I 的选项值。
         if (/^\d+\s*[.．]\s*[OoIl]\b/.test(next)) { return `${prev} ${next}`; }
@@ -3791,12 +3889,12 @@
       const compact = inner.replace(/[\s,，、;；/\\]+/g, '').toUpperCase();
       // 对错、勾叉和真假词是可识别的判断题答案。
       const pureJudgeInner = /^(?:对|错|正确|错误|是|否|√|✓|✔|×|X|x|v|V|T|F|True|False)$/i.test(inner);
-      const choiceInner = /* 连续 A–G 字母支持选择题括号答案。 */ /^[A-G]{1,7}$/.test(compact) || /* 允许用数字选项序号填写答案。 */ /^[1-9]{1,9}$/.test(compact);
+      const choiceInner = /* 连续 A–H 字母支持选择题括号答案。 */ /^[A-H]{1,8}$/.test(compact) || /* 允许用数字选项序号填写答案。 */ /^[1-9]{1,9}$/.test(compact);
       if (gt === 'judge') { return pureJudgeInner; }
 
-      if (gt === 'multiple') { return /* 多选分区至少需要两个字母选项才接受括号内答案。 */ /^[A-G]{2,7}$/.test(compact) || /* 以数字编号书写的多选答案同样至少需要两项。 */ /^[1-9]{2,9}$/.test(compact); }
+      if (gt === 'multiple') { return /* 多选分区至少需要两个字母选项才接受括号内答案。 */ /^[A-H]{2,8}$/.test(compact) || /* 以数字编号书写的多选答案同样至少需要两项。 */ /^[1-9]{2,9}$/.test(compact); }
 
-      if (gt === 'single') { return /* 单选分区的括号答案必须只含一个选项字母。 */ /^[A-G]$/.test(compact) || /* 单个数字也能作为单选题选项答案。 */ /^[1-9]$/.test(compact); }
+      if (gt === 'single') { return /* 单选分区的括号答案必须只含一个选项字母。 */ /^[A-H]$/.test(compact) || /* 单个数字也能作为单选题选项答案。 */ /^[1-9]$/.test(compact); }
 
       // 没有分区上下文时，仅接受强题号题干中的明确括号答案，避免普通题干括号污染触发错误切题。
       if (!gt && hasStrongQuestionNo(raw)) { return pureJudgeInner || choiceInner; }
@@ -3840,9 +3938,9 @@
       // 显式标号选项里的分号属于选项内容，不能再按分号兜底拆选项。
       // 例如：A. 人民；经济 / B. 人民；生命，应保持为完整 A/B 选项。
       // 只有 A...；B...；C... 这类每段都带选项标号的紧凑写法，才允许继续拆。
-      const startsWithExplicitOption = /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ga-g1-9]\s*[）)]|[A-Ga-g]\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5])))/.test(raw);
+      const startsWithExplicitOption = /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ha-h1-9]\s*[）)]|[A-Ha-h]\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5])))/.test(raw);
       if (startsWithExplicitOption) {
-        const labeledCount = parts.filter((part) => /* 统计有明确标签的候选段，避免把普通带分号正文误作选项。 */ /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ga-g1-9]\s*[）)]|[A-Ga-g]\s*[、.．:：，,])/.test(part)).length;
+        const labeledCount = parts.filter((part) => /* 统计有明确标签的候选段，避免把普通带分号正文误作选项。 */ /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ha-h1-9]\s*[）)]|[A-Ha-h]\s*[、.．:：，,])/.test(part)).length;
         if (labeledCount < 2) { return null; }
       }
 
@@ -3850,7 +3948,7 @@
       for (let i = 0;i < parts.length;i += 1) {
         const part = parts[i];
         // 从各片段首部读取可选标点分隔的选项字母和正文。
-        const m = part.match(/^([A-Ga-g])\s*[、.．:：]?\s*(.+)$/);
+        const m = part.match(/^([A-Ha-h])\s*[、.．:：]?\s*(.+)$/);
         if (m) { opts.push({ key: m[1].toUpperCase(), text: m[2].trim() }); } else if (i === 0) { opts.push({ key: 'A', text: part }); } else { opts.push({ key: String.fromCharCode(65 + i), text: part }); }
       }
 
@@ -3911,7 +4009,8 @@
 
     // 将明确题号、卷章和题型标题作为边界，同时保护尚未包含提问的表格材料。
     function splitQuestionBlocks(text, inheritedGroup = '') {
-      const lines = text.split('\n').map((x) => x.trim()).filter(Boolean);
+      const sourceLines = splitImportContentLines(text);
+      const lines = sourceLines.map((line) => line.trim());
       const blocks = [];let cur = [];let group = inheritedGroup || '';let curGroup = group;let volume = '';let curVolume = '';let chapter = '';let curChapter = '';let collectingSubjectiveAnswerV58917 = false;let currentQuestionNumberV58917 = 0;
       const flush = () => {
         if (cur.length) { blocks.push({ group: curGroup || group, volume: curVolume || volume, chapter: curChapter || chapter, lines: [...cur] });cur = [];curGroup = group;curVolume = volume;curChapter = chapter; }
@@ -3943,7 +4042,7 @@
           if (isAnalysisLine(line)) { collectingSubjectiveAnswerV58917 = false; } else if (!isDefiniteQuestionBoundaryAfterSubjectiveAnswerV58917(line, currentQuestionNumberV58917, nextLines)) {
             if (!cur.length) { curGroup = group;curVolume = volume;curChapter = chapter; }
 
-            cur.push(line);continue;
+            cur.push(sourceLines[lineIndex]);continue;
           } else {
             flush();
           }
@@ -3953,7 +4052,7 @@
           collectingSubjectiveAnswerV58917 = true;
           if (!currentQuestionNumberV58917) { currentQuestionNumberV58917 = cur.map(questionNumberFromLineV58917).find(Boolean) || 0; }
 
-          cur.push(line);continue;
+          cur.push(sourceLines[lineIndex]);continue;
         }
 
         const newQuestion = looksLikeNewQuestionLine(line, group);
@@ -3974,7 +4073,7 @@
 
         const numberV58917 = questionNumberFromLineV58917(line);if (numberV58917 && !currentQuestionNumberV58917) { currentQuestionNumberV58917 = numberV58917; }
 
-        cur.push(line);
+        cur.push(sourceLines[lineIndex]);
       }
 
       flush();
@@ -3984,10 +4083,10 @@
         const hasSubjectiveMultilineAnswerV58917 = blocks.some((block) => (block.lines || []).some(isStandaloneAnswerHeaderV58917) && blockHasSubjectiveContextV58917(block.lines || [], block.group || ''));
         // v58.9.4：DOCX 图片/表格/公式常会在同一道题内部形成空行。
         // 只有一道题时不能再按空行拆段，否则会把“题干 + 图片 + A/B/C/D选项”拆成两块，导致图片丢失、选项丢失并误判为填空题。
-        if (hasDocxRichBlock || hasSubjectiveMultilineAnswerV58917) { return blocks; }
+        if (hasDocxRichBlock || hasSubjectiveMultilineAnswerV58917 || text.includes('```')) { return blocks; }
 
         // 没找到更强题号边界时，以空行分隔段落作为兼容回退。
-        return text.split(/\n\s*\n+/).map((x) => ({ group: '', volume: '', lines: x.split('\n').map((y) => y.trim()).filter(Boolean) })).filter((b) => b.lines.length);
+        return text.split(/\n\s*\n+/).map((x) => ({ group: '', volume: '', lines: splitImportContentLines(x) })).filter((b) => b.lines.length);
       }
 
       return blocks;
@@ -4090,7 +4189,7 @@
       if (/[。？?！!；;]$/.test(raw) && !hasSectionPrefix && !hasCountInfo && !bracketOnly) { return ''; }
 
       // 含字母冒号选项标签时，排除含同名题型词的普通选项行。
-      if (/[A-G][:：]/.test(s)) { return ''; }
+      if (/[A-H][:：]/.test(s)) { return ''; }
 
       // 识别行测逻辑、图形、资料等模块标题并保留原始显示名称。
       if (/(?:逻辑判断|判断推理|图形推理|定义判断|类比推理|资料分析|材料分析|言语理解|语言理解|数学运算|数量关系|综合能力|常识判断)/.test(s)) { return raw; }
@@ -4149,14 +4248,14 @@
       // 去掉可选题号，再检查英语题干开头是否看似字母选项。
       const raw = String(line || '').trim().replace(/^(?:第\s*)?\d{1,4}\s*(?:题)?[.、．:：]?\s*/, '');
       // 判断 A 或小写字母后紧接英文单词的情况，避免把英语正文切为选项。
-      return /^(?:A|[a-g])\s+[A-Za-z][A-Za-z'’-]*/.test(raw);
+      return /^(?:A|[a-h])\s+[A-Za-z][A-Za-z'’-]*/.test(raw);
     }
 
     function isOptionLine(line) {
       if (isBareEnglishStemStartV5982(line)) { return false; }
 
       // 辨认带勾选前缀、括号或分隔标点的选项，排除加号后缀。
-      return /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ga-g1-9]\s*[）)]|[A-Ga-g]\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5]))|0\s*[.．、:：]\s+(?=\S))(?![+＋])/.test(line);
+      return /^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*[A-Ha-h1-9]\s*[）)]|[A-Ha-h]\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5]))|0\s*[.．、:：]\s+(?=\S))(?![+＋])/.test(line);
     }
 
     function isStandaloneAnswerHeaderV58917(line) {
@@ -4258,8 +4357,8 @@
       if (isOptionLine(raw) || isAnswerLine(raw) || isAnalysisLine(raw) || getHeadingType(raw)) { return null; }
 
       const patterns = [
-        /* 用空白分隔的题干和尾部 A 选项可在该空白边界分开。 */ /^(.*?)(?:\s+|\u3000+)(A)\s*[、.．:：]?\s*([^A-G\n]{1,120})$/i,
-        /* 若没有空白，也可用题干句末标点与 A 标签的边界。 */ /^(.*?[。？！?）)])\s*(A)\s*[、.．:：]?\s*([^A-G\n]{1,120})$/i,
+        /* 用空白分隔的题干和尾部 A 选项可在该空白边界分开。 */ /^(.*?)(?:\s+|\u3000+)(A)\s*[、.．:：]?\s*([^A-H\n]{1,120})$/i,
+        /* 若没有空白，也可用题干句末标点与 A 标签的边界。 */ /^(.*?[。？！?）)])\s*(A)\s*[、.．:：]?\s*([^A-H\n]{1,120})$/i,
       ];
       for (const re of patterns) {
         const m = raw.match(re);if (!m) { continue; }
@@ -4281,14 +4380,14 @@
     // 在 B、C 等后续标签可确证时，恢复未标注字母的首个选项。
     function extractImplicitLeadingAOptions(line) {
       const s = String(line || '').trim();
-      if (!s || /* 已有正常选项标签时，不需要推断省略的 A。 */ /^[A-Ga-g]\s*[、.．:：，,]/.test(s)) { return null; }
+      if (!s || /* 已有正常选项标签时，不需要推断省略的 A。 */ /^[A-Ha-h]\s*[、.．:：，,]/.test(s)) { return null; }
 
       // 答案或解析行不参与隐含选项推断。
       if (/^(?:答案|解析|正确答案|参考答案|标准答案)\s*[:：]/.test(s)) { return null; }
 
       const hits = [];let m;
-      // 搜集 B–G 的明确分隔标点，用于确认后续选项序列。
-      const re = /([B-Gb-g])\s*[、.．:：，,]\s*/g;
+      // 搜集 B–H 的明确分隔标点，用于确认后续选项序列。
+      const re = /([B-Hb-h])\s*[、.．:：，,]\s*/g;
       while ((m = re.exec(s))) { hits.push({ idx: m.index, len: m[0].length, key: normalizeOptionKey(m[1]) }); }
 
       if (hits.length < 2 || hits[0].key !== 'B') { return null; }
@@ -4398,7 +4497,7 @@
       // 清除图片移除后留在答案两端的标点和空白。
       const answerPart = stripInlineImageTokensV589(raw).replace(/^[。．.、，,；;：:\s]+|[。．.、，,；;：:\s]+$/g, '').trim();
       const answer = splitAnswerByType(answerPart, type);
-      if (!answer.length || !answer.every((a) => /* 每个结果必须是单个字母或数字选项，才接受从答案恢复图片。 */ /^[A-G1-9]$/.test(String(a || '').trim()))) { return { answer: [], images: [] }; }
+      if (!answer.length || !answer.every((a) => /* 每个结果必须是单个字母或数字选项，才接受从答案恢复图片。 */ /^[A-H1-9]$/.test(String(a || '').trim()))) { return { answer: [], images: [] }; }
 
       return { answer, images };
     }
@@ -4406,7 +4505,7 @@
     // 按图片在原文中的先后生成顺序选项。
     function imageTokensToChoiceOptionsV589(images) {
       const clean = (images || []).map((x) => String(x || '').trim()).filter(Boolean);
-      const max = Math.min(clean.length, 7);
+      const max = Math.min(clean.length, CHOICE_OPTION_KEYS.length);
       const out = [];
       for (let i = 0;i < max;i += 1) { out.push({ key: String.fromCharCode(65 + i), text: clean[i] }); }
 
@@ -4419,7 +4518,7 @@
       if (opts.length < minCount) { return false; }
 
       const startCode = String(start || 'A').toUpperCase().charCodeAt(0);
-      for (let i = 0;i < Math.min(opts.length, 7);i += 1) {
+      for (let i = 0;i < Math.min(opts.length, CHOICE_OPTION_KEYS.length);i += 1) {
         const key = String((opts[i] && opts[i].key) || '').toUpperCase();
         if (key !== String.fromCharCode(startCode + i)) { return false; }
       }
@@ -4469,10 +4568,10 @@
     // 仅在合法答案和图形题语境支持时，允许用答案尾部的图片补齐选项。
     function allowAnswerImageOptionFallbackV591(question, group, type, answer, images) {
       const imgCount = (images || []).filter(Boolean).length;
-      if (imgCount < 2 || imgCount > 7) { return false; }
+      if (imgCount < 2 || imgCount > CHOICE_OPTION_KEYS.length) { return false; }
 
       const ans = (answer || []).map((a) => String(a || '').trim()).filter(Boolean);
-      if (!ans.length || !ans.every((a) => /* 只有可关联到 A–G 或数字编号的答案才触发图形选项回退。 */ /^[A-G1-9]$/.test(a))) { return false; }
+      if (!ans.length || !ans.every((a) => /* 只有可关联到 A–H 或数字编号的答案才触发图形选项回退。 */ /^[A-H1-9]$/.test(a))) { return false; }
 
       if (type && !['single', 'multiple'].includes(String(type))) { return false; }
 
@@ -4529,7 +4628,7 @@
     // 将误粘入选项的圈号陈述移回题干，保留原有组合选项。
     function repairCircledCombinationQuestion(q) {
       // 候选题干必须有空括号，才尝试还原圈号组合选择题。
-      if (!q || !Array.isArray(q.options) || q.options.length < 2 || q.options.length > 7 || !/[（(]\s*[）)]/.test(q.question || '')) { return q; }
+      if (!q || !Array.isArray(q.options) || q.options.length < 2 || q.options.length > CHOICE_OPTION_KEYS.length || !/[（(]\s*[）)]/.test(q.question || '')) { return q; }
 
       // 旧解析器曾将无标号陈述与同键组合选项拼接；仅在完整顺序和引用均能核实时恢复显示，兼容旧题库期间保留。
       const parts = [];
@@ -4586,7 +4685,7 @@
       const qNo = (qlines[0] || '').match(/^\s*(?:[【[]\s*(\d+)\s*[】\]]|(?:第\s*)?(\d+)\s*(?:题)?[.、．:：])/);
       if (qNo) { number = qNo[1] || qNo[2]; }
 
-      let question = stripLeadingQuestionTypeLabelV592(qlines.join(' ')
+      let question = stripLeadingQuestionTypeLabelV592(qlines.join('\n')
         .replace(/* 已提取题号后，从显示题干中移除开头的标记。 */ /^\s*(?:[【[]\s*\d+\s*[】\]]|第\s*\d+\s*题|\d+\s*[.、．:：])\s*/, '')
         .replace(/* 兼容圆括号标记的重复题号。 */ /^\s*[（(]\s*\d+\s*[）)]\s*/, '')
         .replace(/* 移除常见括号题型提示；题型由解析器维护，不混入题干正文。 */ /[[【(（]\s*(单选题|单选|单项选择题|單選題|單選|多选题|多选|多项选择题|多選題|多選|复选题|複選題|判断题|判断|判斷題|是非题|是非題|填空题|填空|填充题|简答题|简答|問答題|问答题|名词解释|名詞解釋|论述题|論述題)\s*[\]】)）]/g, '')
@@ -4622,7 +4721,8 @@
 
     // 将一个原文题块还原为题干、选项和答案解析，保留明确题型与原文选项的优先级。
     function parseBlock(block, idx) {
-      const lines = (Array.isArray(block) ? block : block.lines || String(block).split('\n')).map((x) => String(x).trim()).filter(Boolean);
+      const sourceLines = Array.isArray(block) ? block : block.lines || splitImportContentLines(String(block));
+      const lines = sourceLines.map((line) => line.trim());
       const group = block.group || '';const groupTypeV592 = mapType(group) || '';let type = groupTypeV592;let explicitTypeV592 = false;let answer = [];let analysis = '';const options = [];const qlines = [];let collectingAnalysis = false;let unkeyedMode = false;let pendingOptionKey = '';let seenQuestion = false;let number = idx + 1;const answerImageOptionsV589 = [];let collectingAnswerImageOptionsV589 = false;let collectingSubjectiveAnswerV58917 = false;const subjectiveAnswerLinesV58917 = [];
       const full = lines.join('\n');const inlineType = detectType(full);if (inlineType) { type = inlineType; }
 
@@ -4677,7 +4777,7 @@
         }
 
         // Handle combined 【答案】...【解析】... format
-        const pbCombined = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【答案】\s*([A-Ga-g]{1,7})\s*【解析】\s*(.*)$/);
+        const pbCombined = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【答案】\s*([A-Ha-h]{1,8})\s*【解析】\s*(.*)$/);
         if (pbCombined) {
           number = pbCombined[1];answer = splitAnswerByType(pbCombined[2], type);
           analysis = (pbCombined[3] || '').trim();collectingAnalysis = true;seenQuestion = true;
@@ -4689,7 +4789,7 @@
           // 剥离同行答案解析标题，以便识别后续编号答案。
           const after = line.replace(/^答案解析\s*/, '');
           // 识别附带独立解析的编号和字母答案。
-          const pbCA = after.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*(?:【解析】\s*(.*))?$/);
+          const pbCA = after.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*(?:【解析】\s*(.*))?$/);
           if (pbCA) {
             number = pbCA[1];answer = splitAnswerByType(pbCA[2], type);if (pbCA[3]) { analysis = pbCA[3].trim();collectingAnalysis = true; }
 
@@ -4700,7 +4800,7 @@
         }
 
         // Handle 解析 continuation lines (e.g., 2．【解析】C。explanation)
-        const pbAnalysis = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【解析】\s*([A-Ga-g]{1,7})\s*[。.]?\s*(.*)$/);
+        const pbAnalysis = line.match(/^\s*(\d{1,4})\s*[.、．]\s*【解析】\s*([A-Ha-h]{1,8})\s*[。.]?\s*(.*)$/);
         if (pbAnalysis) {
           number = pbAnalysis[1];answer = splitAnswerByType(pbAnalysis[2], type);
           analysis = (pbAnalysis[3] || '').trim();collectingAnalysis = true;seenQuestion = true;
@@ -4708,10 +4808,10 @@
         }
 
         // 支持”题号 答案 题目”格式，如：15. B 以下何者…… / 1. AD 下列何者……
-        const pre = line.match(/^\s*(?:第\s*)?(\d+)\s*(?:题)?[.、．:：]?\s+([A-Ga-g]{1,7}|[对错正确错误√×XxTtFf])(?:\s+(.+))?$/);
+        const pre = line.match(/^\s*(?:第\s*)?(\d+)\s*(?:题)?[.、．:：]?\s+([A-Ha-h]{1,8}|[对错正确错误√×XxTtFf])(?:\s+(.+))?$/);
         const englishArticleStemV5982 = !!(pre && /* 选项候选恰好是英语冠词 A 时需进一步检查。 */ /^[Aa]$/.test(pre[2] || '') && /* 冠词后跟正常英文单词时，优先保留为英语题干。 */ /^[A-Za-z][A-Za-z'’-]*/.test(String(pre[3] || '').trim()));
         if (pre && !englishArticleStemV5982 && (!seenQuestion || !options.length) && !isOptionLine(line)) {
-          const maybeCode = /* 多个连续字母可能是编码的开头，并不一定是答案。 */ /^[A-Ga-g]{2,7}$/.test(pre[2] || '') && /* 字母后直接出现数字时按编码线索处理，排除答案成对误识别。 */ /^\s*\d/.test(pre[3] || '');
+          const maybeCode = /* 多个连续字母可能是编码的开头，并不一定是答案。 */ /^[A-Ha-h]{2,8}$/.test(pre[2] || '') && /* 字母后直接出现数字时按编码线索处理，排除答案成对误识别。 */ /^\s*\d/.test(pre[3] || '');
           // 已有明确解析标题的文本不能按普通题干回退。
           if (!maybeCode && !/【解析】/.test(pre[3] || '')) {
             number = pre[1]; answer.push(...splitAnswerByType(pre[2], type));
@@ -4726,7 +4826,7 @@
         if (onlyNo && !seenQuestion && !options.length) { number = onlyNo[1];continue; }
 
         // 独立字母串若出现在正文和选项之前，可作为原题预置答案。
-        if (!seenQuestion && !options.length && /^[A-Ga-g]{1,7}$/.test(line)) {
+        if (!seenQuestion && !options.length && /^[A-Ha-h]{1,8}$/.test(line)) {
           answer.push(...splitAnswer(line));
           continue;
         }
@@ -4738,7 +4838,7 @@
           const answerTypeV592 = type || inferQuestionTypeFromPromptV592(qlines.join(' '), group) || '';
           const amImageOptionsV589 = splitAnswerAndTrailingImagesV589(amText, answerTypeV592);
           // 单个答案行自带题号和解析时，分开保存字母答案和正文。
-          const amCombined = amText.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ga-g]{1,7})\s*【解析】\s*(.*)$/);
+          const amCombined = amText.match(/^(\d{1,4})\s*[.、．]\s*(?:【答案】\s*)?([A-Ha-h]{1,8})\s*【解析】\s*(.*)$/);
           if (amImageOptionsV589.answer.length && amImageOptionsV589.images.length && !options.length) {
             answer = amImageOptionsV589.answer;
             answerImageOptionsV589.push(...amImageOptionsV589.images);
@@ -4758,7 +4858,7 @@
         if (xm) { analysis = xm[1] || '';collectingAnalysis = true;continue; }
 
         // 兼容题干被 Word 断成两行：上一行“……使用”，下一行“(D）来选取文本。”，再下一行才是 A/B/C/D 选项。
-        const leadingAnswerContinuation = line.match(/^\s*[（(]\s*([A-Ga-g]{1,7}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F)\s*[）)〕]\s*(.+)$/);
+        const leadingAnswerContinuation = line.match(/^\s*[（(]\s*([A-Ha-h]{1,8}|[1-9]{1,7}|对|错|正确|错误|√|✓|✔|×|X|x|T|F)\s*[）)〕]\s*(.+)$/);
         // 下一行恢复 A 选项时，先结束题干前的答案续行状态。
         if (leadingAnswerContinuation && qlines.length && !options.length && /^\s*A\s*[、.．:：，,\s]/.test(lines[li + 1] || '')) {
           answer.push(...splitAnswerByType(leadingAnswerContinuation[1], type));
@@ -4769,7 +4869,7 @@
         // v58.1：兼容 Word/DOCX 中“选项标号单独一行，公式或图片在下一行”的场景。
         // 例如：A．\n![DOCX图片] 或 A．\n【DOCX公式OMML：...】。旧逻辑会把空选项丢掉，导致全公式/全图片选项题被跳过。
         if (pendingOptionKey && shouldMovePendingImageToStemV588(pendingOptionKey, line, qlines, options, group)) {
-          qlines.push(line);seenQuestion = true;collectingAnalysis = false;unkeyedMode = false;
+          qlines.push(stemLineWithLayout(sourceLines[li], line));seenQuestion = true;collectingAnalysis = false;unkeyedMode = false;
           continue;
         }
 
@@ -4786,7 +4886,7 @@
         }
 
         // 选项仅有标签时暂存其编号，供下一行文字或图片补全。
-        const labelOnlyOption = line.match(/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*([A-Ga-g1-90])\s*[）)]|([A-Ga-g0])\s*[、.．:：，,]?)\s*$/);
+        const labelOnlyOption = line.match(/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?(?:[（(]\s*([A-Ha-h1-90])\s*[）)]|([A-Ha-h0])\s*[、.．:：，,]?)\s*$/);
         if (labelOnlyOption && (seenQuestion || qlines.length)) {
           pendingOptionKey = normalizeOptionKey(labelOnlyOption[1] || labelOnlyOption[2]);
           collectingAnalysis = false;unkeyedMode = false;seenQuestion = true;
@@ -4835,7 +4935,7 @@
       && /^[①-⑳]/.test(line) && /* 圈号行必须带实际陈述文字，排除只由组合符号组成的选项。 */ /[^①-⑳\s、，,；;。．.]/.test(line)
       && lines.slice(li + 1).some((next) => /* 后续存在明确 A 选项时，此前圈号行可确认为题干陈述。 */ /^\s*(?:A\s*[、.．:：]|[（(]\s*A\s*[）)])/.test(next));
         if (isCircledStemStatement) {
-          qlines.push(line);seenQuestion = true;
+          qlines.push(stemLineWithLayout(sourceLines[li], line));seenQuestion = true;
           continue;
         }
 
@@ -4862,14 +4962,14 @@
 
         const bareEnglishStemWithoutQuestionV5982 = !seenQuestion && !qlines.length && !options.length && isBareEnglishStemStartV5982(line);
         // 兼容勾选前缀以及括号、分隔标点或直接接中文的普通选项。
-        const om = bareEnglishStemWithoutQuestionV5982 ? null : line.match(/^\s*([oOxXuUyYvV√✔✓])?\s*(?:[（(]\s*([A-Ga-g1-90])\s*[）)]|([A-Ga-g0])\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5])))\s*(.*)$/);
+        const om = bareEnglishStemWithoutQuestionV5982 ? null : line.match(/^\s*([oOxXuUyYvV√✔✓])?\s*(?:[（(]\s*([A-Ha-h1-90])\s*[）)]|([A-Ha-h0])\s*(?:[、.．:：，,]|\s+|(?=[\u4e00-\u9fa5])))\s*(.*)$/);
         if (om) {
           collectingAnalysis = false;unkeyedMode = false;
           const key = normalizeOptionKey(om[2] || om[3]);let txt = (om[4] || '').trim();
           if (om[1] || hasCorrectMark(txt)) { answer.push(key);txt = removeCorrectMark(txt); }
 
           // 检查选项尾部是否粘有明确答案标签，将答案与选项正文重新分离。
-          const inlineAns = txt.match(/(?:^|[（(【[])(?:答案|正确答案)\s*[:：]?\s*([A-Ga-g1-9对错正确错误√×XxTtFf,，、;；/\s]+)[）)】\]]?$/);
+          const inlineAns = txt.match(/(?:^|[（(【[])(?:答案|正确答案)\s*[:：]?\s*([A-Ha-h1-9对错正确错误√×XxTtFf,，、;；/\s]+)[）)】\]]?$/);
           if (inlineAns) { answer.push(...splitAnswer(inlineAns[1]));txt = txt.replace(inlineAns[0], '').trim(); }
 
           if (txt) { options.push({ key, text: txt }); }
@@ -4881,8 +4981,8 @@
 
         const questionSeed = qlines.join(' ');
         const nextLine = lines[li + 1] || '';
-        // 有明确 B–G 后续选项时，当前无标签行可能是前一个选项。
-        const nextLooksLikeLaterOption = /^\s*[B-Gb-g]\s*[、.．:：]/.test(nextLine);
+        // 有明确 B–H 后续选项时，当前无标签行可能是前一个选项。
+        const nextLooksLikeLaterOption = /^\s*[B-Hb-h]\s*[、.．:：]/.test(nextLine);
         const shouldBeUnkeyedOption = qlines.length && !looksLikeNewQuestionLine(line, group) && !isAnswerLine(line) && !isAnalysisLine(line) && (unkeyedMode || hasCorrectMark(line) || detectType(full) || /* 题干空括号支持紧随其后的无标签选项。 */ /[（(]\s*[）)]/.test(questionSeed) || nextLooksLikeLaterOption || /* 独立的判断用语也能成为无标签判断选项。 */ /^(对|错|正确|错误)$/.test(line));
         if (shouldBeUnkeyedOption) {
           const key = String.fromCharCode(65 + options.length);let txt = line.trim();unkeyedMode = true;
@@ -4896,7 +4996,7 @@
         if (options.length && !unkeyedMode && !looksLikeNewQuestionLine(line, group) && !isAnswerLine(line) && !isAnalysisLine(line)) {
           options[options.length - 1].text = (`${options[options.length - 1].text} ${line}`).trim();
         } else if (!getHeadingType(line)) {
-          qlines.push(line);seenQuestion = true;
+          qlines.push(stemLineWithLayout(sourceLines[li], line));seenQuestion = true;
         }
       }
 
@@ -4921,11 +5021,11 @@
       k = String(k || '').trim();
       if (k === '0') { return 'D'; }
 
-      // 将小写 a–g 对应到大写选项编号。
-      if (/^[a-g]$/.test(k)) { return k.toUpperCase(); }
+      // 将小写 a–h 对应到大写选项编号。
+      if (/^[a-h]$/.test(k)) { return k.toUpperCase(); }
 
-      // 已标准化的 A–G 保留原样。
-      if (/^[A-G]$/.test(k)) { return k; }
+      // 已标准化的 A–H 保留原样。
+      if (/^[A-H]$/.test(k)) { return k; }
 
       return k;
     }
@@ -4934,11 +5034,11 @@
     function splitInlineOptions(line) {
       const rawLine = String(line || '');
       // 已用明确首行选项标签的内容由逐行选项规则读取。
-      if (/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?[A-Ga-g]\s*[、.．:：，,]/.test(rawLine)) { return []; }
+      if (/^\s*(?:[oOxXuUyYvV√✔✓]\s*)?[A-Ha-h]\s*[、.．:：，,]/.test(rawLine)) { return []; }
 
       const s = maskLatexForOptionDetectionV58920(rawLine);
       // 收集带可选答案勾选标记的括号选项编号的位置。
-      const re = /([oOxXuUyYvV√✔✓])?\s*[（(]\s*([A-Ga-g1-9])\s*[）)]/g;
+      const re = /([oOxXuUyYvV√✔✓])?\s*[（(]\s*([A-Ha-h1-9])\s*[）)]/g;
       const hits = [];let m;
       while ((m = re.exec(s))) { hits.push({ idx: m.index, len: m[0].length, correct: !!m[1], key: m[2] }); }
 
@@ -4970,7 +5070,7 @@
 
       for (const opt of (options || [])) {
         const txt = String(opt.text || '');
-        if (/* 内嵌图片地址存在时避免扫描图像编码内的 A–G。 */ /data:image\//i.test(txt) || /* Markdown 图片中的字母标签同样不参与正文选项切分。 */ /!\[[^\]]*\]\(data:image\//i.test(txt) || /* 保护尚未还原的 Word 图片占位符，防止切断占位文本。 */ /\[\[DOCX_IMAGE_\d+\]\]/.test(txt)) {
+        if (/* 内嵌图片地址存在时避免扫描图像编码内的 A–H。 */ /data:image\//i.test(txt) || /* Markdown 图片中的字母标签同样不参与正文选项切分。 */ /!\[[^\]]*\]\(data:image\//i.test(txt) || /* 保护尚未还原的 Word 图片占位符，防止切断占位文本。 */ /\[\[DOCX_IMAGE_\d+\]\]/.test(txt)) {
           out.push(opt);
           continue;
         }
@@ -4979,8 +5079,8 @@
         const base = keyCode(opt.key);
         for (let i = 1;i < txt.length;i += 1) {
           const ch = txt[i];
-          // 候选嵌套标签首先必须是 A–G 的单个大写字母。
-          if (!/^[A-G]$/.test(ch)) { continue; }
+          // 候选嵌套标签首先必须是 A–H 的单个大写字母。
+          if (!/^[A-H]$/.test(ch)) { continue; }
 
           const key = normalizeOptionKey(ch);
           if (keyCode(key) <= base) { continue; }
@@ -4993,7 +5093,7 @@
           const noSeparatorAfter = /[\u4e00-\u9fa5]/.test(next);
           if (!explicitAfter && !noSeparatorAfter) { continue; }
 
-          // v58.9.7：标准英文选项内容中大量出现 a/b/c/d/e/f/g，不能拆成新选项。
+          // v58.9.7：标准英文选项内容中大量出现 a/b/c/d/e/f/g/h，不能拆成新选项。
           // v58.9.23：无标点的 B/C/D 只有位于空白或标点边界时才是嵌入选项；
           // “A和B均”“A相/B相/C相”等普通题干、选项正文不能被二次拆分。
           if (followsAlphanumeric(prev)) { continue; }
@@ -5062,8 +5162,8 @@
     // 将顺序合法的连续字母范围展开为独立选项，保持边界和顺序。
     function expandLetterAnswerRangeV373(value) {
       const s = String(value || '').trim();
-      // 兼容中英文范围连接符，但两端必须是 A–G 中的单个字母。
-      const m = s.match(/^\s*([A-Ga-g])\s*(?:-|－|–|—|~|～|至|到)\s*([A-Ga-g])\s*$/);
+      // 兼容中英文范围连接符，但两端必须是 A–H 中的单个字母。
+      const m = s.match(/^\s*([A-Ha-h])\s*(?:-|－|–|—|~|～|至|到)\s*([A-Ha-h])\s*$/);
       if (!m) { return null; }
 
       const start = m[1].toUpperCase().charCodeAt(0);
@@ -5090,7 +5190,7 @@
       const opts = (options || []).filter((o) => o && String(o.key || '').trim());
       if (opts.length < 2) { return false; }
 
-      const validKeys = new Set(opts.map((o) => normalizeOptionKey(o.key)).filter((k) => /* 只把 A–G 的真实选项键当作题型升级的证据。 */ /^[A-G]$/.test(k)));
+      const validKeys = new Set(opts.map((o) => normalizeOptionKey(o.key)).filter((k) => /* 只把 A–H 的真实选项键当作题型升级的证据。 */ /^[A-H]$/.test(k)));
       if (validKeys.size < 2) { return false; }
 
       const keys = (answer || []).flatMap((a) => splitAnswer(a)).map((a) => String(a || '').trim().toUpperCase()).filter((a) => validKeys.has(a));
@@ -5102,14 +5202,14 @@
       const gt = mapType(group);if (gt) { return gt; }
 
       const optionCount = (options || []).length;
-      const hasChoiceOptions = optionCount >= 3 || (options || []).some((o) => /* C–G 选项说明题目超出通常的两项判断题结构。 */ /^[C-G]$/.test(String(o.key || '').toUpperCase()));
+      const hasChoiceOptions = optionCount >= 3 || (options || []).some((o) => /* C–H 选项说明题目超出通常的两项判断题结构。 */ /^[C-H]$/.test(String(o.key || '').toUpperCase()));
       const ans = (answer || []).map((a) => String(a || '').trim()).filter(Boolean);
       // 只要已经识别到选项，优先作为客观选择题处理。
       // “填入横线/补全语句”在行测、公考题库里通常仍是单选题，不能因为题干有空格就改成填空题。
       if (optionCount) {
         if (!hasChoiceOptions && isJudgeBlock(options, ans)) { return 'judge'; }
 
-        if (ans.length > 1 && ans.every((a) => /* 多个可对应字母或数字选项的答案支持多选推断。 */ /^[A-G1-9]$/.test(String(a)))) { return 'multiple'; }
+        if (ans.length > 1 && ans.every((a) => /* 多个可对应字母或数字选项的答案支持多选推断。 */ /^[A-H1-9]$/.test(String(a)))) { return 'multiple'; }
 
         // 题干明确要求多项选择时沿用该作答要求。
         if (/多选|多项选择/.test(question)) { return 'multiple'; }
@@ -5125,7 +5225,7 @@
       if (!optionCount && ans.length) {
         if (ans.some((a) => isJudgeSymbolAnswer(a))) { return 'judge'; }
 
-        if (ans.every((a) => /* 没有可靠选项时，纯字母答案仍可提供单选或多选信号。 */ /^[A-Ga-g]$/.test(a))) { return ans.length > 1 ? 'multiple' : 'single'; }
+        if (ans.every((a) => /* 没有可靠选项时，纯字母答案仍可提供单选或多选信号。 */ /^[A-Ha-h]$/.test(a))) { return ans.length > 1 ? 'multiple' : 'single'; }
 
         // 无选项题不再只凭“答案短/数字短”推成填空，避免简答题被误判。
         return 'short';
@@ -5189,15 +5289,15 @@
 
       // 处理用空白、标点或括号分隔的字母答案，并统一大小写。
       const letterCompact = s.replace(/[\s,，、;；/\\()（）]+/g, '').toUpperCase();
-      // A–G 的短字母序列可直接拆成一个或多个选项。
-      if (/^[A-G]{1,7}$/.test(letterCompact)) { return letterCompact.split(''); }
+      // A–H 的短字母序列可直接拆成一个或多个选项。
+      if (/^[A-H]{1,8}$/.test(letterCompact)) { return letterCompact.split(''); }
 
-      // 提取答案中疑似独立的 A–G 字母，以便进一步排除混入正文。
-      const separatedLetters = s.match(/[A-Ga-g]/g);
-      if (separatedLetters && separatedLetters.length >= 2 && s.replace(/* 只有去掉字母与约定分隔符后无剩余内容，才接受提取出的多项答案。 */ /[A-Ga-g\s,，、;；/\\()（）]+/g, '').trim() === '') { return separatedLetters.map((x) => x.toUpperCase()); }
+      // 提取答案中疑似独立的 A–H 字母，以便进一步排除混入正文。
+      const separatedLetters = s.match(/[A-Ha-h]/g);
+      if (separatedLetters && separatedLetters.length >= 2 && s.replace(/* 只有去掉字母与约定分隔符后无剩余内容，才接受提取出的多项答案。 */ /[A-Ha-h\s,，、;；/\\()（）]+/g, '').trim() === '') { return separatedLetters.map((x) => x.toUpperCase()); }
 
       // “A. 选项正文”格式只取开头有明确标点的选项键。
-      const leadOpt = s.match(/^([A-Ga-g])\s*[、.．:：]\s*.+$/);if (leadOpt) { return [leadOpt[1].toUpperCase()]; }
+      const leadOpt = s.match(/^([A-Ha-h])\s*[、.．:：]\s*.+$/);if (leadOpt) { return [leadOpt[1].toUpperCase()]; }
 
       // 把中文肯定词、勾记和英文真假标记统一为正确。
       if (/^(?:对|正确|是|√|✓|✔|v|V|T|True)$/i.test(s)) { return ['正确']; }
@@ -5238,15 +5338,15 @@
       const rangeV373 = expandLetterAnswerRangeV373(t);if (rangeV373) { return rangeV373; }
 
       if (t === '__ALL_OPTIONS__' || isFullChoiceAnswerTokenV373(t)) {
-        const keys = (options || []).map((o) => normalizeOptionKey(o.key)).filter((k) => /* 过滤无法与评分规则对应的选项键，供答案映射使用。 */ /^[A-G1-9]$/.test(k));
+        const keys = (options || []).map((o) => normalizeOptionKey(o.key)).filter((k) => /* 过滤无法与评分规则对应的选项键，供答案映射使用。 */ /^[A-H1-9]$/.test(k));
         return keys.length >= 2 ? keys : [];
       }
 
       // 将单个小写或大写字母归一成大写选项键。
-      if (/^[A-Ga-g]$/.test(t)) { return t.toUpperCase(); }
+      if (/^[A-Ha-h]$/.test(t)) { return t.toUpperCase(); }
 
       // 将不含分隔符的多个字母拆成独立选项。
-      if (/^[A-Ga-g]{2,7}$/.test(t)) { return t.toUpperCase().split(''); }
+      if (/^[A-Ha-h]{2,8}$/.test(t)) { return t.toUpperCase().split(''); }
 
       // 单个数字序号保持原始文本形式，交给上层选项匹配。
       if (/^[1-9]$/.test(t)) { return t; }
@@ -5304,7 +5404,7 @@
       const explicitJudge = (answer || []).some((a) => isJudgeSymbolAnswer(a));
       if (!opts.length) { return explicitJudge; }
 
-      if (opts.length >= 3 || opts.some((o) => /* C–G 的独立选项排除只有两项正误选项的判断题。 */ /^[C-G]$/.test(String(o.key || '').toUpperCase()))) { return false; }
+      if (opts.length >= 3 || opts.some((o) => /* C–H 的独立选项排除只有两项正误选项的判断题。 */ /^[C-H]$/.test(String(o.key || '').toUpperCase()))) { return false; }
 
       return explicitJudge && isJudgeOptionPair(opts);
     }
@@ -5350,13 +5450,11 @@
       // 对已明确填写 A 或 B 的答案保留其选项键。
       if (/^[A-Ba-b]$/.test(t)) { return t.toUpperCase(); }
 
-      // 判断题只接受 A/B 或明确的对错符号；C/D/E 等选择题答案不再静默接受。
-      if (/^[C-Gc-g]$/.test(t)) { return ''; }
-
       if (isJudgeCorrectToken(t)) { return map.correctKey; }
 
       if (isJudgeWrongToken(t)) { return map.wrongKey; }
 
+      // 判断题只接受 A/B 或明确的对错符号；其余选项不参与映射。F 在这里表示 False。
       return '';
     }
 
@@ -5440,27 +5538,33 @@
       if (ex.answer.length) { ans = ans.concat(ex.answer);q = ex.text; }
 
       const optionTexts = (options || []).map((o) => String(o.text || '')).filter(Boolean);
+      // 表格单元或代码里的括号同样属于原文，按等长掩码保持后续括号检测的字符位置。
+      const layoutBlocks = [...importLayoutBlocks(q)];
+      let layoutIndex = 0;
       const latexMaskV58920 = maskLatexForOptionDetectionV58920(q);
       const inLatexV58920 = (offset, len) => /* 当候选区间全被掩码空白覆盖时，将其视为 LaTeX 内容并跳过。 */ /^\s+$/.test(latexMaskV58920.slice(offset, offset + len));
 
-      const answerKeys = ans.map((a) => String(a || '').trim().toUpperCase()).filter((a) => /* 仅抽出已有答案中的明确字母选项，供比较括号中的内容。 */ /^[A-G]$/.test(a));
+      const answerKeys = ans.map((a) => String(a || '').trim().toUpperCase()).filter((a) => /* 仅抽出已有答案中的明确字母选项，供比较括号中的内容。 */ /^[A-H]$/.test(a));
       const correctOptionTexts = (options || []).filter((o) => answerKeys.includes(String(o.key || '').toUpperCase())).map((o) => String(o.text || ''));
       q = q.replace(/* 查找可能泄露答案的短括号内容，保留判断所需的原文偏移。 */ /[\uFF08(]\s*([^()\uFF08\uFF09]{1,120})\s*[\uFF09)\u3015]/g, /* 用题型、已有选项和 LaTeX 掩码判断每个括号是否可换成作答空位。 */ (m, inner, offset) => {
-        if (inLatexV58920(offset, m.length)) { return m; }
+        // 括号按正文顺序匹配，越过材料结尾后即可移至下一个区间。
+        while (layoutBlocks[layoutIndex]?.end <= offset) { layoutIndex += 1; }
+
+        if (layoutBlocks[layoutIndex]?.start <= offset || inLatexV58920(offset, m.length)) { return m; }
 
         const raw = String(inner || '').trim();
         if (!raw) { return '（ ）'; }
 
         // 兼容字母范围连接符，压缩后再检查是否只含选项字符。
         const compact = compactChoiceAnswerTokenV373(raw).replace(/[-－–—~～]/g, '');
-        const looksLikeChoiceAnswer = /* 短 A–G 字母串可能是显式选择答案。 */ /^[A-G]{1,7}$/.test(compact) || /* 仅包含数字选项的短串也作为已知答案证据。 */ /^[1-9]{1,9}$/.test(compact);
+        const looksLikeChoiceAnswer = /* 短 A–H 字母串可能是显式选择答案。 */ /^[A-H]{1,8}$/.test(compact) || /* 仅包含数字选项的短串也作为已知答案证据。 */ /^[1-9]{1,9}$/.test(compact);
         // 对错词、真假或勾叉符号可明确表示判断答案。
         const looksLikeJudgeAnswer = /^(?:\u5bf9|\u9519|\u6b63\u786e|\u9519\u8bef|\u662f|\u5426|\u221A|\u00D7|X|x|v|V|T|F|TRUE|FALSE)$/i.test(raw);
         const allowChoiceAnswer = looksLikeChoiceAnswer && type !== 'judge';
         if (allowChoiceAnswer || (looksLikeJudgeAnswer && (type === 'judge' || !(options || []).length))) {
-          const hasKeyAnswer = ans.some((a) => /* 已有明确字母答案时，后续拆分须避免覆盖真实答案。 */ /^[A-Ga-g]$/.test(String(a || '').trim()));
+          const hasKeyAnswer = ans.some((a) => /* 已有明确字母答案时，后续拆分须避免覆盖真实答案。 */ /^[A-Ha-h]$/.test(String(a || '').trim()));
           // 只有允许选择题且候选是纯字母答案时，才附加到既有答案。
-          const shouldAdd = !hasKeyAnswer || (allowChoiceAnswer && /^[A-G]{1,7}$/.test(compact)) || (looksLikeJudgeAnswer && type === 'judge');
+          const shouldAdd = !hasKeyAnswer || (allowChoiceAnswer && /^[A-H]{1,8}$/.test(compact)) || (looksLikeJudgeAnswer && type === 'judge');
           if (shouldAdd) { ans = ans.concat(splitAnswer(raw)); }
 
           return '（ ）';
@@ -5484,20 +5588,20 @@
         return m;
       });
 
-      q = q.replace(/* 兼容因导入截断缺右括号的题干尾部短答案。 */ /[\uFF08(]\s*([A-Ga-g][A-Ga-g\s,，、;；/\\]{0,12}|[1-9][1-9\s,，、;；/\\]{0,12}|对|错|正确|错误|是|否|\u221A|\u00D7|X|v|V|T|F|True|False)\s*$/g, /* 对未闭合的尾部括注同样验证其是否为答案，并保留公式内容。 */ (m, inner, offset) => {
+      q = q.replace(/* 兼容因导入截断缺右括号的题干尾部短答案。 */ /[\uFF08(]\s*([A-Ha-h][A-Ha-h\s,，、;；/\\]{0,12}|[1-9][1-9\s,，、;；/\\]{0,12}|对|错|正确|错误|是|否|\u221A|\u00D7|X|v|V|T|F|True|False)\s*$/g, /* 对未闭合的尾部括注同样验证其是否为答案，并保留公式内容。 */ (m, inner, offset) => {
         if (inLatexV58920(offset, m.length)) { return m; }
 
         // 去掉尾部答案中的空白和列表分隔，再判断其选项语义。
         const compact = String(inner || '').replace(/[\s,，、;；/\\]+/g, '').toUpperCase();
-        const isChoice = /* A–G 字母序列可作为未闭合括号内的客观答案。 */ /^[A-G]{1,7}$/.test(compact) || /* 数字序号序列也可作为客观答案。 */ /^[1-9]{1,9}$/.test(compact);
+        const isChoice = /* A–H 字母序列可作为未闭合括号内的客观答案。 */ /^[A-H]{1,8}$/.test(compact) || /* 数字序号序列也可作为客观答案。 */ /^[1-9]{1,9}$/.test(compact);
         if (type === 'judge' && isChoice) { return m; }
 
         ans = ans.concat(splitAnswer(inner));
         return '（ ）';
       });
 
-      // 清理替换答案后多出的空白，恢复稳定的题干间隔。
-      return { question: q.replace(/\s+/g, ' ').trim(), answer: [...new Set(ans)] };
+      // 清理答案只影响题干边界；段落、表格和代码缩进都属于正文。
+      return { question: trimMultilineBoundaryV5910(q), answer: [...new Set(ans)] };
     }
 
     // 根据候选位置与选项键连续性选出可信序列，减少自然文本间偶然匹配。
@@ -5508,13 +5612,13 @@
       const de = [];
       for (const h of hits) { if (!de.some((x) => Math.abs(x.idx - h.idx) < 2 && String(x.key).toUpperCase() === String(h.key).toUpperCase())) { de.push(h); } }
 
-      const letters = de.filter((h) => /* 分开考虑 A–G 字母选项，保持对前后顺序的验证。 */ /^[A-Ga-g]$/.test(String(h.key || '')));
+      const letters = de.filter((h) => /* 分开考虑 A–H 字母选项，保持对前后顺序的验证。 */ /^[A-Ha-h]$/.test(String(h.key || '')));
       if (letters.length >= 2) {
         const start = letters.find((h) => String(h.key).toUpperCase() === 'A') || letters[0];
-        const seq = [];const need = String(start.key).toUpperCase().charCodeAt(0);let pos = start.idx - 1;
-        for (let code = need;code <= 71;code += 1) {
+        const seq = [];const first = CHOICE_OPTION_KEYS.indexOf(String(start.key).toUpperCase());let pos = start.idx - 1;
+        for (const key of CHOICE_OPTION_KEYS.slice(first)) {
           const previousPosition = pos;
-          const hit = letters.find((h) => h.idx > previousPosition && String(h.key).toUpperCase().charCodeAt(0) === code);
+          const hit = letters.find((h) => h.idx > previousPosition && String(h.key).toUpperCase() === key);
           if (!hit) { break; }
 
           seq.push(hit);pos = hit.idx;
@@ -5590,23 +5694,27 @@
       const s = maskLatexForOptionDetectionV58920(rawLine);
       // 兼容答案选项本身也是字母的紧凑行：A.D B.C C.B D.A
       if (!/[\u4e00-\u9fa5]/.test(s)) {
-        const vals = [];let vm;const vre = /* 识别用明确字母选项标签分隔且正文也为单字母的短选项。 */ /([A-Ga-g])\s*[.．、:：]\s*([A-Ga-g])(?=\s|$|[A-Ga-g]\s*[.．、:：])/g;
+        const vals = [];let vm;const vre = /* 识别用明确字母选项标签分隔且正文也为单字母的短选项。 */ /([A-Ha-h])\s*[.．、:：]\s*([A-Ha-h])(?=\s|$|[A-Ha-h]\s*[.．、:：])/g;
         while ((vm = vre.exec(s))) { vals.push({ key: normalizeOptionKey(vm[1]), text: vm[2].toUpperCase() }); }
 
         if (vals.length >= 2) {
           const order = vals.map((v) => v.key).join('');
           // 只接受从 A 开始的有序选项串，排除正文中的零散字母。
-          if (/^ABCD?|ABCDEF?G?$/.test(order)) { return { prefix: '', options: vals }; }
+          if (CHOICE_OPTION_KEYS.startsWith(order)) { return { prefix: '', options: vals }; }
         }
       }
 
       // 兼容强粘连选项：A.0.2MPaB.0.3MPaC.0.5MPaD.0.8MPa
       {
-        const gh = [];let gm;const gre = /* 搜索紧凑的独立选项标签，兼容 OCR 将 D 错写成 0。 */ /([A-Da-d0])\s*[、.．:：]\s*/g;
+        const gh = [];let gm;const gre = /* 搜索紧凑的独立选项标签，兼容 OCR 将 D 错写成 0。 */ /([A-Ha-h0])\s*[、.．:：]\s*/g;
         while ((gm = gre.exec(s))) {
           const idx = gm.index; const key = gm[1];
           const prev = idx > 0 ? s[idx - 1] : '';
           const after = s.slice(gre.lastIndex).trimStart()[0] || '';
+          // 英文单词或缩写的末字母也可能紧接句号；保留 OCR 中 MPaB. 这类大小写分界。
+          const insideEnglishWord = /[A-Za-z]/.test(prev) && (key === key.toLowerCase() || prev === prev.toUpperCase());
+          if (insideEnglishWord) { continue; }
+
           if (key === '0' && (/* 0 后还有数字时更可能是数字值，不能修成 D。 */ /^[\d]/.test(after) || /* 数字或小数点之后的 0 仍属于数值。 */ /[\d.．]/.test(prev))) { continue; }
 
           if (/* 括号左半边紧邻候选时，需验证其是否为正文括注。 */ /[（(]/.test(prev) && /* 同时紧跟右括号表明该匹配很可能来自完整括注。 */ /[）)〕]/.test(after)) { continue; }
@@ -5629,8 +5737,8 @@
       }
 
       const hits = [];
-      // 收集带标点或空白边界的 A–G 标签，并纳入可能误识别为 0 的 D。
-      const re = /([A-Ga-g0])\s*([、.．:：，,]|\s+)\s*/g;
+      // 收集带标点或空白边界的 A–H 标签，并纳入可能误识别为 0 的 D。
+      const re = /([A-Ha-h0])\s*([、.．:：，,]|\s+)\s*/g;
       let m;
       while ((m = re.exec(s))) {
         const idx = m.index;
@@ -5642,9 +5750,9 @@
         // 若标签只靠空白分隔，则需要更强选项结构证据。
         const whitespaceSepOnly = /^\s+$/.test(sep);
         // v58.9.7：英文判断题题干里常有 “a vowel sound and ...”、"a television ..."。
-        // 不能把小写 a/b/c/d/e/f/g + 空格误当作 A-G 选项；否则标准英文判断题会粘连/拆坏。
+        // 不能把小写 a/b/c/d/e/f/g/h + 空格误当作 A-H 选项；否则标准英文判断题会粘连/拆坏。
         // 真正的英文选项通常写成 A. / B.，或至少用大写 A/B/C/D 作为独立标号。
-        if (whitespaceSepOnly && /^[a-g]$/.test(keyRaw)) { continue; }
+        if (whitespaceSepOnly && /^[a-h]$/.test(keyRaw)) { continue; }
 
         // 避免把 API、100Bc、A级油井水泥、题干括号里的答案“（D ）”误作选项。
         if (followsAlphanumeric(prev)) { continue; }
@@ -5674,7 +5782,7 @@
       }
 
       // 兼容 (A) / （A） / √(A)
-      const parRe = /([oOxXuUyYvV√✔✓])?\s*[（(]\s*([A-Ga-g1-9])\s*[）)]/g;
+      const parRe = /([oOxXuUyYvV√✔✓])?\s*[（(]\s*([A-Ha-h1-9])\s*[）)]/g;
       while ((m = parRe.exec(s))) {
         const idx = m.index;
         const prev = idx > 0 ? s[idx - 1] : '';

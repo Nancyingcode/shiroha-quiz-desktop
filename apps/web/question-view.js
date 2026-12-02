@@ -662,7 +662,7 @@
     }
 
     function isTextTypeValueList(ans) {
-      return (ans || []).some((x) => String(x).length > 1 && !/* 长文本答案按旧格式识别，单选字母或序号不误判为文本。 */ /^[A-G1-9]$/.test(String(x)));
+      return (ans || []).some((x) => String(x).length > 1 && !/* 长文本答案按旧格式识别，单选字母或序号不误判为文本。 */ /^[A-H1-9]$/.test(String(x)));
     }
 
     // 优先使用记录明细中的逐空答案组，兼容仅在题目快照内保存的旧记录。
