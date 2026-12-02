@@ -4082,8 +4082,8 @@ test('双文件实际导入保留组内重号、预览策略与保存答案', as
   page.setDefaultTimeout(5000);
   await page.locator('body[data-storage-state="ready"]').waitFor();
   await page.locator('.nav[data-view="import"]').click();
-  await page.locator('#dual-question-file').setInputFiles(path.join(__dirname, 'fixtures', 'dual-questions.txt'));
-  await page.locator('#dual-answer-file').setInputFiles(path.join(__dirname, 'fixtures', 'dual-answers.txt'));
+  await page.locator('#dual-question-file').setInputFiles(path.join(__dirname, 'fixtures', 'import-fidelity-questions.txt'));
+  await page.locator('#dual-answer-file').setInputFiles(path.join(__dirname, 'fixtures', 'import-fidelity-answers.txt'));
   await page.waitForFunction(() => globalThis.document.querySelector('#dual-question-text').value.includes('偶数')
     && globalThis.document.querySelector('#dual-answer-text').value.includes('正确'));
   await page.locator('#import-strategy').selectOption('auto');
@@ -4094,7 +4094,7 @@ test('双文件实际导入保留组内重号、预览策略与保存答案', as
   await page.locator('#parse-dual-import-btn').click();
   const preview = page.locator('#import-preview tbody tr');
   await preview.first().waitFor();
-  assert.deepEqual(await preview.locator('td:nth-child(6)').allTextContents(), ['A', 'AC', 'A']);
+  assert.deepEqual(await preview.locator('td:nth-child(6)').allTextContents(), ['A', 'ACH', 'A']);
   const report = await page.locator('#import-summary .import-report').innerText();
   assert.match(report, /实际采用：按题型分组 \+ 组内题号对应/);
   assert.match(report, /答案候选：答案表提取3条\/质量360/);
@@ -4106,7 +4106,11 @@ test('双文件实际导入保留组内重号、预览策略与保存答案', as
 
   const bank = JSON.parse(await saved(page)).banks.find((item) => item.name === bankName);
   assert.deepEqual(bank.questions.map((question) => question.type), ['single', 'multiple', 'judge']);
-  assert.deepEqual(bank.questions.map((question) => question.answer), [['A'], ['A', 'C'], ['A']]);
+  assert.deepEqual(bank.questions.map((question) => question.answer), [['A'], ['A', 'C', 'H'], ['A']]);
+  const [, evenNumbers] = bank.questions;
+  assert.deepEqual(evenNumbers.options.map((option) => option.key), [...'ABCDEFGH']);
+  assert.equal(evenNumbers.analysis, '答案：ACH。二、四和十二均能被二整除。');
+  assert.match(evenNumbers.question, /【DOCX表格开始】\n\| 分类 \| 定义 \|\n\| --- \| --- \|\n\| 偶数 \| 能被二整除 \|\n【DOCX表格结束】/);
 });
 
 test('file URL 支持 ZIP 与文本导入且不依赖可选 PDF/OCR', async (t) => {

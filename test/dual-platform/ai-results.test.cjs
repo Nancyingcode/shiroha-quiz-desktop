@@ -34,6 +34,21 @@ test('AI 结果模式保留显式别名、结构推断及文本兜底', () => {
   }
 });
 
+test('AI 结构化整理允许第八个选项，超出 H 仍需人工核对', () => {
+  const api = results();
+  const options = [...'ABCDEFGH'].map((key) => ({ key, text: `选项${key}` }));
+  const question = { question: '请选择。', type: 'single', options, answer: ['H'] };
+  const parse = (item) => api.parseAiRefactorPayloadV384(JSON.stringify({
+    mode: 'direct_questions', questions: [item],
+  }));
+  const valid = parse(question);
+  assert.equal(valid.structuredUsable, true);
+  assert.equal(valid.questions[0].options[7].key, 'H');
+  const invalid = parse({ ...question, options: [...options, { key: 'I', text: '越界' }] });
+  assert.equal(invalid.structuredUsable, false);
+  assert.match(invalid.structuredIssues.join(' '), /非法选项键：I/);
+});
+
 test('单题结果区分答案匹配的缺省、null、false 和 true', () => {
   const api = results();
   for (const value of [undefined, null, false, true]) {

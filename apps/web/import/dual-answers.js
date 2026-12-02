@@ -42,6 +42,7 @@
           group: q.category || q.group || q.type || '',
           answer: ans,
           raw: ans.join(''),
+          explicitAnalysis: q.analysis || '',
         });
       });
 
@@ -90,9 +91,43 @@
       return merged;
     }
 
+    // 两种解析来源的条目顺序可能不同，只有同组题号唯一且答案一致时才可共享其解析。
+    function indexUniqueEntries(entries) {
+      const byKey = new Map();
+      for (const entry of entries) {
+        if (entry.number) {
+          const key = JSON.stringify([entry.group || '', entry.number]);
+          byKey.set(key, byKey.has(key) ? null : entry);
+        }
+      }
+
+      return byKey;
+    }
+
+    // 紧凑答案有时只能由解析区读取；补回该候选中其它题已明确标记的解析。
+    function includeExplicitAnalyses(standardEntries, analysisEntries) {
+      if (!standardEntries.some((entry) => entry.explicitAnalysis) || !analysisEntries.length) {
+        return analysisEntries;
+      }
+
+      const source = indexUniqueEntries(standardEntries);
+      const target = indexUniqueEntries(analysisEntries);
+      return analysisEntries.map(/* 保留候选原有答案和来源，仅从双方都能唯一定位的条目补正文。 */ (entry) => {
+        const key = JSON.stringify([entry.group || '', entry.number]);
+        const proof = source.get(key);
+        if (target.get(key) === entry && proof?.explicitAnalysis
+          && JSON.stringify(entry.answer) === JSON.stringify(proof.answer)) {
+          return { ...entry, explicitAnalysis: proof.explicitAnalysis };
+        }
+
+        return entry;
+      });
+    }
+
     // 独立保留每种答案解析来源，完整题库解析也可补充答案表遗漏的题号。
-    function collectDualAnswerCandidates({ standardEntries, analysisEntries, fallbackQuestions }) {
+    function collectDualAnswerCandidates({ standardEntries, analysisEntries: parsedAnalyses, fallbackQuestions }) {
       const fullParsed = extractParsedAnswerEntries(fallbackQuestions);
+      const analysisEntries = includeExplicitAnalyses(standardEntries, parsedAnalyses);
       const candidates = [
         { key: 'simple', name: '答案表提取', entries: standardEntries, detail: `答案表提取${standardEntries.length}条` },
       ];
@@ -161,10 +196,18 @@
       const qs = questions.map((q, i) => ({ ...q, answer: [], number: q.number || i + 1 }));
       const normGroup = (s) => mapType(s) || mapType(String(s || '').replace(/* 在题型映射前兼容末尾存在“题”字的分组名称。 */ /题$/, '')) || String(s || '').replace(/* 未识别为题型的来源分组按去除内部空白的名称匹配。 */ /\s/g, '');
 
+      // 解析必须来自选中的同一条答案，题目文件自带解析优先；解析区候选的原始推断文本可能只包含题号与答案。
+      function applyEntry(question, entry) {
+        question.answer = normalizeAnswer(entry.answer, question.options, question.type);
+        if (question.answer.length && !question.analysis && entry.explicitAnalysis) {
+          question.analysis = entry.explicitAnalysis;
+        }
+      }
+
       if (mode === 'order') {
         qs.forEach((q, i) => {
           if (answers[i]) {
-            q.answer = normalizeAnswer(answers[i].answer, q.options, q.type);
+            applyEntry(q, answers[i]);
           }
         });
       } else if (mode === 'group') {
@@ -173,7 +216,7 @@
           const qg = normGroup(q.category || q.group || '');
           const hitIndex = answers.findIndex((a, ai) => !used.has(ai) && String(a.number) === String(q.number) && normGroup(a.group) === qg);
           if (hitIndex >= 0) {
-            q.answer = normalizeAnswer(answers[hitIndex].answer, q.options, q.type);
+            applyEntry(q, answers[hitIndex]);
             used.add(hitIndex);
           }
         });
@@ -211,9 +254,9 @@
             normGroup, isRawJudgeSymbolAnswer, isJudgeSymbolAnswer,
           });
           if (hit) {
-            q.answer = normalizeAnswer(hit.answer, q.options, q.type);
+            applyEntry(q, hit);
           } else if (answers[i] && !answers[i].number) {
-            q.answer = normalizeAnswer(answers[i].answer, q.options, q.type);
+            applyEntry(q, answers[i]);
           }
         });
       }

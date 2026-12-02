@@ -1338,7 +1338,7 @@ globalThis.ShirohaI18nMessages = Object.freeze({
   'import.busyAppend': ['正在追加', 'Appending questions'],
   'import.appendProgress': ['正在将 {count} 道题追加到“{bank}”，请勿重复点击或关闭页面。', 'Adding {count} questions to “{bank}”. Keep this page open.'],
   'find.query': ['查找内容', 'Find'],
-  'find.regexPlaceholder': ['支持正则，例如：答案[：:]\\s*([A-G])', 'Regex supported, e.g. 答案[：:]\\s*([A-G])'],
+  'find.regexPlaceholder': ['支持正则，例如：答案[：:]\\s*([A-H])', 'Regex supported, e.g. 答案[：:]\\s*([A-H])'],
   'find.replacement': ['替换为', 'Replace with'],
   'find.replacementPlaceholder': ['留空则删除匹配内容，可用 $1', 'Leave blank to delete. Use $1 for a captured group.'],
   'find.regex': ['正则', 'Regular expression'],

@@ -1326,33 +1326,46 @@ async function bankMetadataSmoke(page) {
   return { fallbackAfterReload: true, questionsPreserved: original.questions.length, emptyBankAfterReload: true };
 }
 
-/** @param {Page} page */
-async function dualFileImportSmoke(page) {
-  const bankName = 'WebView2 双文件匹配样本';
+/** @param {Page} page @param {boolean} useRegressionFiles */
+async function dualFileImportSmoke(page, useRegressionFiles = false) {
+  const bankName = useRegressionFiles ? 'WebView2 八选项表格题' : 'WebView2 双文件匹配样本';
   await page.locator('body[data-storage-state="ready"]').waitFor();
   await page.locator('.nav[data-view="import"]').click();
   await page.locator('#import-strategy').selectOption('auto');
   await page.locator('#import-save-mode-v59').selectOption('new');
   await page.locator('#dual-load-sample-btn').click();
+  if (useRegressionFiles) {
+    const fixtures = new URL('../../../test/dual-platform/fixtures/', import.meta.url);
+    await page.locator('#dual-question-text').fill(await readFile(new URL('import-fidelity-questions.txt', fixtures), 'utf8'));
+    await page.locator('#dual-answer-text').fill(await readFile(new URL('import-fidelity-answers.txt', fixtures), 'utf8'));
+  }
   await page.locator('#import-bank-name').fill(bankName);
   await page.locator('#parse-dual-import-btn').click();
   await page.locator('#import-summary .import-report').filter({ hasText: '双文件导入' }).waitFor();
   const previewAnswers = await page.locator('#import-preview tbody tr td:nth-child(6)').allTextContents();
-  assert.deepEqual(previewAnswers, ['B', 'A', 'ABC']);
+  const answers = useRegressionFiles ? [['A'], ['A', 'C', 'H'], ['A']] : [['B'], ['A'], ['A', 'B', 'C']];
+  assert.deepEqual(previewAnswers, answers.map((answer) => answer.join('')));
   await page.locator('#dual-confirm-import-btn').click();
   await page.locator('#active-bank-select option').filter({ hasText: bankName }).waitFor({ state: 'attached' });
   await page.reload();
   await page.locator('body[data-storage-state="ready"]').waitFor();
 
-  const savedAnswers = await page.evaluate(async (name) => {
+  const savedQuestions = await page.evaluate(async (name) => {
     const platform = /** @type {{storage: import('../../web/platform/runtime.d.ts').BrowserStorage}} */ (
       Reflect.get(window, 'ShirohaPlatform'));
     const snapshot = await platform.storage.read();
     if (!snapshot) { throw new Error('双文件导入后没有快照'); }
     await platform.storage.ensureAll?.(snapshot);
-    return snapshot.banks.find((bank) => bank.name === name)?.questions.map((question) => question.answer);
+    return snapshot.banks.find((bank) => bank.name === name)?.questions;
   }, bankName);
-  assert.deepEqual(savedAnswers, [['B'], ['A'], ['A', 'B', 'C']]);
+  assert.ok(savedQuestions);
+  assert.deepEqual(savedQuestions.map((question) => question.answer), answers);
+  if (useRegressionFiles) {
+    const [, evenNumbers] = savedQuestions;
+    assert.equal(evenNumbers.options.length, 8);
+    assert.equal(evenNumbers.analysis, '答案：ACH。二、四和十二均能被二整除。');
+    assert.match(evenNumbers.question, /\| 分类 \| 定义 \|\n\| --- \| --- \|\n\| 偶数 \| 能被二整除 \|/);
+  }
   return { previewAnswers, savedAfterReload: true };
 }
 
@@ -2418,6 +2431,7 @@ async function main() {
     });
     // 导入和整理会改变活动题库，放在依赖既有题库的用例之后。
     await check('双文件导入自动匹配与保存重载', () => dualFileImportSmoke(importedRecovery.page));
+    await check('双文件八选项、表格题干与解析写入 SQLite 后重载', () => dualFileImportSmoke(importedRecovery.page, true));
     await check('追加目标变化后重新确认并保存到 SQLite', () => appendImportSmoke(importedRecovery.page));
     await check('题库改名、分组范围回退和新建空库保存重载', () => bankMetadataSmoke(importedRecovery.page));
     await check('跨库同 ID 与历史后缀的练习和考试成绩保存重载', () => practiceScopeScoresSmoke(importedRecovery.page, readNativeSnapshot));
