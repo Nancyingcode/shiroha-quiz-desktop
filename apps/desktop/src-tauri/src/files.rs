@@ -16,6 +16,18 @@ const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const CHUNK_BYTES: usize = 256 * 1024;
 const GRANT_LIFETIME: Duration = Duration::from_secs(600);
 
+pub(crate) fn check_export_space(path: &Path, size: u64) -> Result<()> {
+    if size > MAX_FILE_BYTES {
+        return Err(Error::new("response_too_large"));
+    }
+    let parent = path.parent().ok_or_else(|| Error::new("invalid_input"))?;
+    reject_links(path)?;
+    if !crate::paths::has_free_bytes(parent, size)? {
+        return Err(Error::new("export_space"));
+    }
+    Ok(())
+}
+
 /// 导入授权读取源文件，导出授权写入同目录的临时文件。
 #[derive(Debug)]
 pub enum FilePurpose {

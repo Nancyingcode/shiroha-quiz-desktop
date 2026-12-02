@@ -62,7 +62,8 @@
 
   // 初始化时补齐缺失题库，保留用户清空题库后的空状态。
   function ensureDefaultBank() {
-    if (!state.banks.length && !state.settings?.suppressDefaultBank) {
+    const migratedEmpty = ShirohaPlatform.storage?.readMigrationSnapshot && state.settings?.preserveMigratedEmptyLibrary;
+    if (!state.banks.length && !state.settings?.suppressDefaultBank && !migratedEmpty) {
       state.banks.push(builtInBank.defaultBank());
     }
 
@@ -1881,6 +1882,10 @@
     injectDataToolsStyleV23();
     setupBankManagement();
     ensureNativeRecoveryPanel();
+    if (migrationActions) {
+      globalThis.ShirohaMigrationView.mount($('#settings'), migrationActions);
+    }
+
     backupRestore.mountSettings({
       exportZip: backupExport.exportNativeCompatibleBackupZip,
       copyBackup: backupExport.copyAllBackupJson,
@@ -2208,6 +2213,66 @@
 
   const { normalizeBackupPayloadV23 } = backupData;
   const mergeBackupBanksV23 = (normalized) => backupData.mergeBackupBanksV23(state, normalized);
+
+  const migrationActions = ShirohaPlatform.storage?.readMigrationSnapshot && globalThis.ShirohaMigration.create({
+    platform: ShirohaPlatform,
+    data: globalThis.ShirohaMigrationData,
+    buildFullBackup: (snapshot) => buildBackupPayloadV23(snapshot.banks, 'all_data', true, snapshot),
+
+    merge: (target, incoming) => backupData.mergeBackupBanksV23(target, incoming),
+
+    confirm: (...args) => ShirohaDialogs.confirm(...args),
+
+    exclusive: runMigrationMutation,
+    refresh: refreshAfterMigration,
+  });
+
+  // 确认后的写入与答题、保存共用本页事务。迁移页面持有自己的重试和已写入回执。
+  async function runMigrationMutation(work) {
+    checkRestoreDrafts();
+    if (restoreWouldInterrupt() || ShirohaPlatform.saves.status().state === 'failed') {
+      throw new Error(i18n.text('window.restoreOwnDraft'));
+    }
+
+    let failure;
+    const result = await runMutation(/* 保留原始错误和回执，由迁移页区分写入和复核失败。 */ async () => {
+      try {
+        await ShirohaPlatform.saves.idle();
+        checkRestoreDrafts();
+        return await work();
+      } catch (error) {
+        failure = error;
+        throw error;
+      }
+    }, null);
+    if (!result) {
+      throw failure || new Error(i18n.text('window.restoreOwnDraft'));
+    }
+
+    return result;
+  }
+
+  // 整库切换会使历史题面和服务绑定失效，重新向原生存储读取摘要后才允许继续操作。
+  async function refreshAfterMigration(replaced) {
+    const snapshot = await ShirohaPlatform.storage.read();
+    if (!snapshot) {
+      throw new Error(i18n.text('storage.readFailed'));
+    }
+
+    updateDesktopState(snapshot);
+    if (replaced) {
+      practiceSession.current = globalThis.ShirohaStudySessions.createPractice().current;
+      examSession.current = globalThis.ShirohaStudySessions.createExam().current;
+      exportBankSelectedV23.clear();
+      nativeOpenRecords.clear();
+      leaveTrainingReview();
+      pagination.resetAfterRestore();
+      await ShirohaPlatform.credentials.initialize(ensureAiImportStateV99(), state.serviceConfigurations);
+      await ShirohaPlatform.harness?.initialize({ restored: true });
+    }
+
+    await renderAll();
+  }
 
   const backupExport = globalThis.ShirohaBackupExport.create({
     state,

@@ -3,7 +3,7 @@ use crate::error::{Error, Result};
 use crate::harness::Harness;
 use crate::page_resources::Page;
 use crate::services::Services;
-use crate::storage::{self, Store};
+use crate::storage::{self, ReplacementReceipt, Store};
 use crate::window_sync;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -29,16 +29,13 @@ impl Replacement {
     }
 }
 
-fn response((generation, revision): (String, i64)) -> Value {
-    json!({"generation":generation,"revision":revision})
-}
-
 enum Preparation {
-    Replay((String, i64)),
+    Replay(ReplacementReceipt),
     Checkpointed {
         snapshot: Value,
         operation: String,
         digest: String,
+        checkpoint_id: String,
     },
 }
 
@@ -51,6 +48,14 @@ async fn invalidate(window: &WebviewWindow) -> Result<crate::harness::RestoreGua
     harness.invalidate_codebuddy_for_restore().await?;
     window.state::<Arc<Services>>().invalidate()?;
     Ok(guard)
+}
+
+fn after_invalidation(error: Error) -> Error {
+    if error.code == "quota_exceeded" {
+        Error::new("restore_space_after_invalidation")
+    } else {
+        Error::new("restore_after_invalidation")
+    }
 }
 
 pub async fn replace(
@@ -66,7 +71,7 @@ pub async fn replace(
     })
     .await?;
     if let Some(receipt) = receipt {
-        return Ok(response(receipt));
+        return Ok(json!(receipt));
     }
     let _windows = window_sync::begin(window).await?;
     let revision = request.revision;
@@ -81,39 +86,54 @@ pub async fn replace(
         if revision != store.revision()? {
             return Err(Error::new("revision_conflict"));
         }
-        let snapshot = match request.source {
+        let mut snapshot = match request.source {
             Source::Backup(snapshot) => snapshot,
             Source::Checkpoint(id) => store.snapshot_contents(&id)?,
         };
         storage::validate(&snapshot)?;
-        store.checkpoint()?;
+        let checkpoint_id = store.checkpoint_id()?;
+        store.stage_restore_media(&mut snapshot)?;
         Ok(Preparation::Checkpointed {
             snapshot,
             operation,
             digest,
+            checkpoint_id,
         })
     })
     .await?;
-    let (snapshot, operation, digest) = match prepared {
+    let (snapshot, operation, digest, checkpoint_id) = match prepared {
         Preparation::Checkpointed {
             snapshot,
             operation,
             digest,
-        } => (snapshot, operation, digest),
-        Preparation::Replay(receipt) => return Ok(response(receipt)),
+            checkpoint_id,
+        } => (snapshot, operation, digest, checkpoint_id),
+        Preparation::Replay(receipt) => return Ok(json!(receipt)),
     };
     page.with_live(|| Ok(()))?;
-    let _services = invalidate(window).await?;
+    let _services = invalidate(window).await.map_err(after_invalidation)?;
     let receipt = run(data, move |store| {
         page.with_live(|| {
-            let revision =
-                store.replace_after_checkpoint(&operation, revision, &snapshot, Some(digest))?;
-            Ok((store.generation()?, revision))
+            store.replace_after_checkpoint(
+                &operation,
+                revision,
+                &snapshot,
+                Some(digest.clone()),
+                &checkpoint_id,
+            )?;
+            Ok(())
         })
+        .map_err(after_invalidation)?;
+        // 一旦事务提交，回执查询故障属于结果待核对，不能告知用户原库未变化。
+        store
+            .confirm_replacement(&operation, &digest)
+            .ok()
+            .flatten()
+            .ok_or_else(|| Error::new("outcome_unknown"))
     })
     .await?;
-    window_sync::changed(window, &receipt.0, receipt.1);
-    Ok(response(receipt))
+    window_sync::changed(window, &receipt.generation, receipt.revision);
+    Ok(json!(receipt))
 }
 
 fn is_corrupt(error: &Error) -> bool {

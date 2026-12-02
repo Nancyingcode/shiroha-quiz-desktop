@@ -17,15 +17,19 @@ impl Error {
     }
 }
 impl From<std::io::Error> for Error {
-    fn from(_: std::io::Error) -> Self {
+    fn from(error: std::io::Error) -> Self {
+        if error.kind() == std::io::ErrorKind::StorageFull {
+            return Self::new("quota_exceeded");
+        }
         Self::new("storage_unavailable")
     }
 }
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        use rusqlite::ErrorCode::{DatabaseCorrupt, DiskFull, NotADatabase};
         match error.sqlite_error_code() {
             Some(DatabaseCorrupt | NotADatabase) => Self::new("corrupt_data"),
+            Some(DiskFull) => Self::new("quota_exceeded"),
             _ => Self::new("storage_unavailable"),
         }
     }

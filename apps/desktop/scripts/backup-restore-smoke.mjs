@@ -124,10 +124,9 @@ async function openSettings(page) {
 }
 
 /** 由测试宿主交付文件授权，真实设置按钮、分块读取和恢复流程均照常执行。
- * @param {Page} page @param {FileData} file @param {'merge' | 'overwrite'} mode
+ * @param {Page} page @param {FileData} file
  */
-async function pickBackupFile(page, file, mode) {
-  await page.locator('#settings-backup-mode-v23').selectOption(mode);
+export async function armBackupFile(page, file) {
   await page.evaluate(({ name, bytes }) => {
     const host = /** @type {NativeHost} */ (Reflect.get(globalThis, 'ShirohaDesktopHost'));
     const callNative = host.invoke;
@@ -163,6 +162,12 @@ async function pickBackupFile(page, file, mode) {
       throw new Error('备份文件授权使用次序不符');
     };
   }, file);
+}
+
+/** @param {Page} page @param {FileData} file @param {'merge' | 'overwrite'} mode */
+async function pickBackupFile(page, file, mode) {
+  await page.locator('#settings-backup-mode-v23').selectOption(mode);
+  await armBackupFile(page, file);
   await page.locator('#settings-import-backup-v23').click();
   await page.waitForFunction(() => Reflect.get(globalThis, '__backupRestoreFileReleased'));
 }

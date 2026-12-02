@@ -28,6 +28,7 @@ pub enum Query {
         generation: String,
     },
     Summary,
+    MigrationSnapshot,
     Version,
     Seed {
         snapshot: Value,
@@ -85,6 +86,8 @@ pub enum FileRequest {
     },
     ChooseExport {
         name: String,
+        #[serde(default)]
+        size_bytes: Option<u64>,
         #[serde(default)]
         locale: UiLocale,
     },
@@ -192,6 +195,9 @@ pub async fn local_query(
             store.hydrate(value, revision)
         }
         Query::Summary => store.summary_response(),
+        Query::MigrationSnapshot => Ok(json!({
+            "generation":store.generation()?, "revision":store.revision()?, "snapshot":store.read()?
+        })),
         Query::Version => {
             Ok(json!({"revision":store.revision()?,"generation":store.generation()?}))
         }
@@ -307,12 +313,23 @@ pub async fn local_commit(
         })
         .await;
     }
+    // 迁移合并沿用业务增量与原有凭据，确认范围覆盖全库，需要先协调仍有草稿的窗口。
+    let merge_guard = if matches!(
+        changes.first(),
+        Some(crate::changes::Change::MigrationMerge)
+    ) {
+        Some(crate::window_sync::begin(&window).await?)
+    } else {
+        None
+    };
     page.with_live(|| tasks.begin(&task_id))?;
     let committing_task = task_id.clone();
     let progress = tasks.clone();
     let id = operation_id.clone();
     let result = run(state.inner().clone(), move |store| {
-        crate::window_sync::writable(window.app_handle(), window.label())?;
+        if merge_guard.is_none() {
+            crate::window_sync::writable(window.app_handle(), window.label())?;
+        }
         store.assert_generation(&expected_generation)?;
         page.with_live(|| progress.committing(&committing_task))?;
         let revision = store.commit(&id, expected_revision, changes)?;
@@ -408,12 +425,7 @@ pub async fn local_checkpoint(
 ) -> Result<Value> {
     authorize(&window)?;
     run(state.inner().clone(), |store| {
-        let snapshot = store.checkpoint()?;
-        let name = snapshot
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| Error::new("storage_unavailable"))?;
-        Ok(json!({"snapshotId":name}))
+        Ok(json!({"snapshotId":store.checkpoint_id()?}))
     })
     .await
 }
@@ -490,21 +502,26 @@ pub async fn local_file(
                     .pick_file(),
                 FilePurpose::Import,
             ),
-            FileRequest::ChooseExport { name, locale } => {
+            FileRequest::ChooseExport {
+                name,
+                size_bytes,
+                locale,
+            } => {
                 if name.is_empty()
                     || name.len() > 180
                     || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
                 {
                     return Err(Error::new("invalid_input"));
                 }
-                (
-                    rfd::FileDialog::new()
-                        .set_parent(&window)
-                        .set_title(locale.text("保存导出文件", "Save exported file"))
-                        .set_file_name(name)
-                        .save_file(),
-                    FilePurpose::Export,
-                )
+                let destination = rfd::FileDialog::new()
+                    .set_parent(&window)
+                    .set_title(locale.text("保存导出文件", "Save exported file"))
+                    .set_file_name(name)
+                    .save_file();
+                if let (Some(path), Some(size)) = (&destination, size_bytes) {
+                    crate::files::check_export_space(path, size)?;
+                }
+                (destination, FilePurpose::Export)
             }
             FileRequest::Read { token, offset } => {
                 return page.files(|files| Ok(json!(files.read(&token, offset)?)))

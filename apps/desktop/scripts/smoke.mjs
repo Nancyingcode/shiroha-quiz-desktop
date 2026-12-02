@@ -4,6 +4,7 @@ import { multiWindowSmoke } from './multi-window-smoke.mjs';
 import { cleanupAfterShutdown, createSmokeControl, deadline, reportSmoke, SmokeCheckAborted, SmokeStopFailedError, SmokeUnsettledError, spawnOwned } from './smoke-control.mjs';
 import { aiSettingsCredentialSmoke, createNativeMock, nativeServiceSmoke, NativeMockStartupCleanupError } from './network-smoke.mjs';
 import { documentSmoke } from './document-smoke.mjs';
+import { dataMigrationSmoke, emptyMigrationSmoke, mergeMigrationSmoke } from './data-migration-smoke.mjs';
 import {
   bankContentOperationsSmoke,
   bankDeletionSmoke,
@@ -1578,7 +1579,11 @@ async function main() {
   assert.equal(process.platform, 'win32', '此 smoke 仅支持 Windows WebView2');
   const argument = process.argv[2];
   const onlyMultiWindow = process.argv.length === 4 && process.argv[3] === '--multi-window-only';
-  assert(argument && (process.argv.length === 3 || onlyMultiWindow), '用法：node scripts/smoke.mjs <测试 exe> [--multi-window-only]');
+  const onlyMigration = process.argv.length === 4 && process.argv[3] === '--migration-only';
+  assert(
+    argument && (process.argv.length === 3 || onlyMultiWindow || onlyMigration),
+    '用法：node scripts/smoke.mjs <测试 exe> [--multi-window-only | --migration-only]',
+  );
   const executable = await realpath(path.resolve(argument));
   assert(/\.exe$/i.test(executable) && (await stat(executable)).isFile(), '参数必须是现有 EXE');
   const tempRoot = await realpath(tmpdir());
@@ -1660,6 +1665,41 @@ async function main() {
   };
   try {
     const proxyPort = await listen(proxy);
+    if (onlyMigration) {
+      const target = await mkdtemp(path.join(tempRoot, PROFILE_PREFIX));
+      profiles.push(target);
+      await markNativeIsolation(target);
+      const open = async (/** @type {string} */ root) => {
+        if (runtime) {
+          assert.deepEqual(runtime.errors, []);
+          assert.deepEqual(runtime.blocked, []);
+          await stop(runtime);
+          runtime = undefined;
+        }
+        runtime = await launchOwned(executable, root, proxyPort);
+        return runtime.page;
+      };
+      await check('两套隔离桌面数据离线换机、摘要核对、冷启动与恢复点回退', async () => {
+        const result = await dataMigrationSmoke(open, readNativeSnapshot, profile, target, path.dirname(SCREENSHOT_PATH));
+        assert(runtime);
+        assert.deepEqual(runtime.errors, []);
+        assert.deepEqual(runtime.blocked, []);
+        return result;
+      });
+      await check(
+        '合并后原生存储保留两边的题库、媒体和学习记录',
+        () => mergeMigrationSmoke(open, readNativeSnapshot, profile, target),
+      );
+      await check('冷启动保留旧备份中的零个题库及历史成绩', async () => {
+        assert(runtime);
+        const result = await emptyMigrationSmoke(open, runtime.page, readNativeSnapshot, target);
+        assert(runtime);
+        assert.deepEqual(runtime.errors, []);
+        assert.deepEqual(runtime.blocked, []);
+        return result;
+      });
+      return;
+    }
     if (onlyMultiWindow) {
       await check('首窗未就绪时连续启动三次', async () => {
         // writer.lock 确认首进程已当选宿主，此时首窗和共享服务仍可能尚未就绪。

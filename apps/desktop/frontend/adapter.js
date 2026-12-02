@@ -2,6 +2,8 @@
 (function () {
   'use strict';
   /** @typedef {import('../../web/platform/contracts').Snapshot} Snapshot */
+  /** @typedef {import('../../web/platform/runtime').LibraryVersion} LibraryVersion */
+  /** @typedef {import('../../web/platform/runtime').MigrationReceipt} MigrationReceipt */
   /** @typedef {{pickGroupNameFromJson(bank:import('../../web/platform/contracts').Bank):string}} BankMetadata */
   const scope = /** @type {typeof globalThis & import('../../web/platform/runtime').BrowserGlobals & Partial<import('../../web/platform/runtime').LocaleGlobals> & {ShirohaDesktopHost?: {invoke<T>(command:string,args?:Record<string,unknown>):Promise<T>},ShirohaBankMetadata?:BankMetadata}} */ (globalThis);
   const KEY = 'shiroha_quiz_state_v28_4_c1';
@@ -12,6 +14,8 @@
   let readSequence = 0;
   /** @type {{revision:number,generation:string,snapshot:Snapshot|null}|undefined} */ let initial;
   let ready = false;
+  // 迁移成功、回执已返回而页面仍显示旧题库时，只允许核对及回退。新摘要落到页面后恢复普通写入。
+  let awaitingMigrationRead = false;
   let selecting = false;
   /** @type {Snapshot|null} */ let baseline = null;
   // 索引和已加载正文分别归本页面；回滚必须同时恢复两者，不能把未加载题目当作空题写入。
@@ -44,12 +48,17 @@
   function keys(before, next) {
     return new Set([...Object.keys(fields(before)), ...Object.keys(fields(next))]);
   }
-  /** @param {Snapshot} before @param {Snapshot} next @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers */
-  function headerChanges(before, next, answers) {
+  /** @param {Snapshot} before @param {Snapshot} next @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers @param {boolean} merging */
+  function headerChanges(before, next, answers, merging) {
     /** @type {Record<string,unknown>[]} */ const result = [];
     const answeredBanks = new Set(answers.map((answer) => answer.bankId));
     const favoriteTargets = new Set();
     for (const bank of keys(before.favorites, next.favorites)) {
+      // 完整迁移允许保留原题已删除的历史收藏；严格修订保证整组写入不能覆盖其他窗口的收藏。
+      if (merging) {
+        diff(['favorites', bank], before.favorites[bank], next.favorites[bank]);
+        continue;
+      }
       if (!Object.hasOwn(next.favorites, bank)) {
         result.push({ kind: 'header_field', path: ['favorites', bank], before: [before.favorites[bank]], after: [] });
         continue;
@@ -88,14 +97,14 @@
     }
     return result;
   }
-  /** @param {Snapshot} before @param {Snapshot} next @param {ReturnType<typeof indexSnapshot>} index @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers */
-  function changes(before, next, index, answers) {
+  /** @param {Snapshot} before @param {Snapshot} next @param {ReturnType<typeof indexSnapshot>} index @param {readonly import('../../web/platform/runtime').AnswerAction[]} answers @param {boolean} [merging] */
+  function changes(before, next, index, answers, merging = false) {
     /** @type {Record<string,unknown>[]} */ const result = [];
     /** @param {unknown} a @param {unknown} b */
     const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     /** @param {import('../../web/platform/contracts').Bank} value */
     const metadata = (value) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'questions'));
-    result.push(...headerChanges(before, next, answers));
+    result.push(...headerChanges(before, next, answers, merging));
     const nextBankOrder = next.banks.map((bank) => bank.id);
     const nextBanks = new Set(nextBankOrder);
     for (const bank of next.banks) {
@@ -164,6 +173,11 @@
         unsupported_version: '当前程序不支持此本地数据版本，原数据已保留。请使用支持该版本的 Shiroha Quiz 桌面程序打开。',
       };
       const windowMessages = {
+        quota_exceeded: '磁盘可用空间不足，请腾出空间后重试。',
+        export_space: '所选磁盘的可用空间不足，请更换保存位置。',
+        restore_space: '本机磁盘剩余空间不足，无法保存迁移数据及恢复点。',
+        restore_space_after_invalidation: '空间不足，本机学习数据尚未替换。请腾出空间并检查服务授权。',
+        restore_after_invalidation: '本机学习数据尚未替换。请检查磁盘空间和服务授权，再重新预览。',
         revision_conflict: '内容已在其他窗口修改或删除。请核对最新版后重新保存。',
         generation_conflict: '本机题库已恢复或替换。请保留本窗输入并重新加载题库。',
         restore_window_busy: '其他窗口有未保存内容或正在执行任务，请先处理后重试。',
@@ -174,6 +188,9 @@
       const message = Object.hasOwn(messages, code) ? /** @type {Record<string,string>} */ (messages)[code] : '';
       const localMessage = command === 'local_initialize' && Object.hasOwn(localMessages, code) ? /** @type {Record<string,string>} */ (localMessages)[code] : '';
       const serviceMessage = ['service_request', 'service_credential'].includes(command) && Object.hasOwn(serviceMessages, code) ? /** @type {Record<string,string>} */ (serviceMessages)[code] : '';
+      if (command === 'local_file' && code === 'response_too_large') {
+        throw Object.assign(new Error('所选文件超过桌面文件操作的 256 MiB 上限。'), { code });
+      }
       if (Object.hasOwn(windowMessages, code)) {
         throw Object.assign(new Error(/** @type {Record<string,string>} */ (windowMessages)[code]), { code });
       }
@@ -195,22 +212,39 @@
       throw new Error(scope.ShirohaI18n?.text('native.revisionChanged') ?? '数据修订已变化，请重试读取。');
     }
   }
+  // 写入已提交但当前窗口仍保有旧表单和摘要，此时回退及查询可用，普通写入须等待重新读取。
+  function waitForMigrationRead() {
+    awaitingMigrationRead = true;
+    readSequence += 1;
+    initial = undefined;
+    baseline = null;
+    loadedQuestions.clear();
+    loadedRecords.clear();
+  }
   /** 宿主将替换结果与请求摘要一起持久化。回包丢失时必须沿用同一操作号和原始基线。
-   * @param {string} command @param {Record<string,unknown>} args
+   * @param {string} command @param {Record<string,unknown>} args @param {boolean} [requiresCheckpoint]
+   * @returns {Promise<MigrationReceipt>}
    */
-  async function replaceLibrary(command, args) {
+  async function replaceLibrary(command, args, requiresCheckpoint = false) {
     if (!ready) { throw new Error('本地数据尚未就绪。'); }
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        const receipt = await invoke(command, args);
-        if (receipt && Number.isSafeInteger(receipt.revision) && typeof receipt.generation === 'string' && receipt.generation) {
+        const receipt = /** @type {MigrationReceipt|null} */ (await invoke(command, args));
+        if (receipt && Number.isSafeInteger(receipt.revision) && typeof receipt.generation === 'string' && receipt.generation
+          && (!requiresCheckpoint || (typeof receipt.checkpointId === 'string' && receipt.checkpointId))) {
           revision = receipt.revision;
           generation = receipt.generation;
           confirmed += 1;
-          return;
+          if (requiresCheckpoint) {
+            // UI 尚未换入新代摘要，清掉旧基线，防止间隙内按新版本提交旧页面的编辑。
+            waitForMigrationRead();
+          }
+          return receipt;
         }
       } catch (error) {
-        if (!(error && typeof error === 'object' && 'missingReply' in error && error.missingReply)) { throw error; }
+        const unknown = error && typeof error === 'object'
+          && (('missingReply' in error && error.missingReply) || ('code' in error && error.code === 'outcome_unknown'));
+        if (!unknown) { throw error; }
       }
     }
     ready = false;
@@ -261,6 +295,7 @@
         Object.assign(snapshot.settings, { practiceScope: structuredClone(navigation.practiceScope) });
       }
       loadedQuestions.clear();loadedRecords.clear();baseline = structuredClone(snapshot);
+      awaitingMigrationRead = false;
       return snapshot;
     },
     /** @param {Snapshot} snapshot @returns {Promise<Snapshot|null>} */
@@ -352,6 +387,7 @@
     /** @param {Snapshot} snapshot @param {string} operationId @param {readonly import('../../web/platform/runtime').AnswerAction[]} [answers] @param {boolean} [strictRevision] @param {number} [expectedRevision] */
     prepareWrite(snapshot, operationId, answers = [], strictRevision = false, expectedRevision = revision) {
       if (!ready) { throw new Error('本地数据尚未就绪。'); }
+      if (awaitingMigrationRead) { throw Object.assign(new Error('请先重新读取迁移后的题库。'), { code: 'revision_conflict' }); }
       const indexedSnapshot = baseline;
       const index = indexedSnapshot ? indexSnapshot(indexedSnapshot) : null;
       const epoch = generation;
@@ -362,6 +398,7 @@
       }
       // 参数在入队时固定，迟到的通知和队首的较新修订不能改变用户编辑时的依据。
       return async () => {
+        if (awaitingMigrationRead) { throw Object.assign(new Error('请先重新读取迁移后的题库。'), { code: 'revision_conflict' }); }
         if (!ready || epoch !== generation) { throw Object.assign(new Error('题库已切换，请重新加载。'), { code: 'generation_conflict' }); }
         if (delta && !delta.length) { return { revision }; }
         return storage.submit(snapshot, operationId, expectedRevision, epoch, delta, indexedSnapshot, index);
@@ -414,6 +451,28 @@
     },
     /** @returns {Promise<Snapshot|null>} */
     exportSnapshot: () => invoke('local_read'),
+    blockMigrationWrites: waitForMigrationRead,
+    /** @returns {Promise<LibraryVersion & {snapshot:Snapshot|null}>} */
+    readMigrationSnapshot: () => invoke('local_query', { query: { kind: 'migration_snapshot' } }),
+    /** @param {Snapshot} snapshot @param {LibraryVersion} expected @param {string} operationId */
+    async replaceMigrationSnapshot(snapshot, expected, operationId) {
+      return replaceLibrary('local_replace', { snapshot, expectedGeneration: expected.generation, expectedRevision: expected.revision, operationId }, true);
+    },
+    /** @param {string} checkpointId @param {LibraryVersion} expected @param {string} operationId */
+    async restoreMigrationCheckpoint(checkpointId, expected, operationId) {
+      return replaceLibrary('local_query', { query: { kind: 'restore', snapshot_id: checkpointId, expected_revision: expected.revision, expected_generation: expected.generation, operation_id: operationId } }, true);
+    },
+    /** @param {Snapshot} before @param {Snapshot} after @param {LibraryVersion} expected @param {string} operationId */
+    async commitMigrationMerge(before, after, expected, operationId) {
+      if (!ready) { throw new Error('本地数据尚未就绪。'); }
+      const index = indexSnapshot(before);
+      const delta = changes(before, after, index, [], true);
+      // 合并确认针对预览时的整库，即使另一窗只改了无冲突字段也必须让用户重看。
+      delta.unshift({ kind: 'migration_merge' });
+      const receipt = await storage.submit(after, operationId, expected.revision, expected.generation, delta, before, index);
+      waitForMigrationRead();
+      return { generation: expected.generation, revision: receipt.revision };
+    },
     lastCommit: () => confirmed,
     invalidate() {
       ready = false;
@@ -471,7 +530,7 @@
   }
   /** @param {string} name @param {Blob} blob */
   async function download(name, blob) {
-    const grant = await file({ kind: 'choose_export', name, locale: scope.ShirohaI18n?.locale() });
+    const grant = await file({ kind: 'choose_export', name, size_bytes: blob.size, locale: scope.ShirohaI18n?.locale() });
     if (!grant) { throw new Error(scope.ShirohaI18n?.text('native.saveCanceled') ?? '已取消保存。'); }
     try {
       for (let offset = 0; offset < blob.size; offset += 262144) {
@@ -479,15 +538,16 @@
         await file({ kind: 'append', token: grant.token, offset, bytes: Array.from(bytes) });
       }
       await file({ kind: 'finish', token: grant.token, size: blob.size });
+      return grant.name;
     } finally { await file({ kind: 'release', token: grant.token }); }
   }
-  /** @param {HTMLInputElement} input */
-  async function chooseImport(input) {
-    if (selecting) { return; }
+  /** 在调用方获得文件前释放本页临时授权，否则原生恢复屏障会认为仍在读取文件。 */
+  async function chooseMigrationFile() {
+    if (selecting) { return null; }
     selecting = true;
     try {
       const grant = await file({ kind: 'choose_import', locale: scope.ShirohaI18n?.locale() });
-      if (!grant) { return; }
+      if (!grant) { return null; }
       try {
         const parts = [];
         for (let offset = 0; offset < grant.sizeBytes;) {
@@ -495,14 +555,22 @@
           if (!bytes.length) { throw new Error(scope.ShirohaI18n?.text('native.fileIncomplete') ?? '文件读取未完成。'); }
           parts.push(bytes); offset += bytes.length;
         }
-        const transfer = new DataTransfer();
-        transfer.items.add(new File(parts, grant.name)); input.files = transfer.files;
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return new File(parts, grant.name);
       } finally { await file({ kind: 'release', token: grant.token }); }
+    } finally { selecting = false; }
+  }
+  /** @param {HTMLInputElement} input */
+  async function chooseImport(input) {
+    try {
+      const selected = await chooseMigrationFile();
+      if (!selected) { return; }
+      const transfer = new DataTransfer();
+      transfer.items.add(selected); input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     } catch (error) {
       const status = document.getElementById('platform-status');
       if (status) { status.hidden = false; status.textContent = error instanceof Error ? error.message : '文件读取失败。'; }
-    } finally { selecting = false; }
+    }
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('click', (event) => {
@@ -681,6 +749,7 @@
     allowOcrCdn: false,
     storage,
     saves: scope.ShirohaSaveQueue.create(storage),
+    files: { ...scope.ShirohaBrowser.files, chooseMigrationFile },
     download,
     network,
     credentials,

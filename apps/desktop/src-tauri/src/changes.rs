@@ -21,6 +21,7 @@ pub struct Answer {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     StrictRevision,
+    MigrationMerge,
     Answer {
         action: Answer,
     },
@@ -118,7 +119,7 @@ fn order(items: &mut Vec<Value>, ids: &[String]) -> Result<()> {
 pub fn apply(snapshot: &mut Value, changes: Vec<Change>) -> Result<()> {
     for change in changes {
         match change {
-            Change::StrictRevision => {}
+            Change::StrictRevision | Change::MigrationMerge => {}
             Change::Answer { .. } => return Err(Error::new("invalid_input")),
             Change::SetFavorite {
                 bank_id,
