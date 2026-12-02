@@ -90,7 +90,7 @@ async function setupFixture(page, readSnapshot) {
 }
 
 /** @param {Page} page @param {ReadSnapshot} readSnapshot */
-async function setupExportFixture(page, readSnapshot) {
+export async function setupExportFixture(page, readSnapshot) {
   const banks = [
     fixtureBank('export-a', '导出甲库', 13),
     fixtureBank('export-b', '导出乙库', 14),
@@ -131,7 +131,7 @@ async function setupExportFixture(page, readSnapshot) {
 }
 
 /** @param {Page} page */
-async function captureExportFiles(page) {
+export async function captureExportFiles(page) {
   await page.evaluate(() => {
     const { ShirohaDesktopHost: host } = /** @type {TestGlobal} */ (globalThis);
     if (!host) { throw new Error('本地桥接缺失'); }
@@ -166,7 +166,7 @@ async function captureExportFiles(page) {
         const file = { name: request.name || '', bytes: [], finished: false };
         files.push(file);
         grants.set(token, { file, finalized: false });
-        return Promise.resolve({ token });
+        return Promise.resolve({ token, name: file.name, sizeBytes: 0 });
       }
 
       const grant = grants.get(request.token);
@@ -199,7 +199,7 @@ function exportCapture(page) {
 }
 
 /** @param {Page} page @param {import('playwright-core').Locator} button */
-async function exportFile(page, button) {
+export async function exportFile(page, button) {
   await button.click();
   await page.waitForFunction(() => Reflect.get(globalThis, '__nativeExportTrace').files[0]?.finished);
   const { files, queries } = await exportCapture(page);

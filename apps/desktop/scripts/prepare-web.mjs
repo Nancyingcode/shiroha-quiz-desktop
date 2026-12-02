@@ -5,10 +5,12 @@ import { build } from 'esbuild';
 import { html as htmlStandard, parse } from 'parse5';
 
 const desktopRoot = fileURLToPath(new URL('..', import.meta.url));
+const migrationScripts = ['backup/migration-data.js', 'backup/migration.js', 'backup/migration-view.js'];
 const businessScripts = [
   'app.js', 'training.js', 'quiz-core.js', 'text-answers.js', 'text-parser.js',
   'ui/i18n-messages.js', 'ui/i18n.js', 'ui/pagination.js', 'ui/shell.js',
   'backup-core.js', 'zip.js', 'backup-archive.js', 'backup-data.js', 'backup/export.js', 'backup/restore.js', 'webdav-panel.js',
+  ...migrationScripts,
   'docx-import.js', 'pdf-import.js', 'ocr-import.js', 'table-import.js', 'import-preview.js',
   'ai-results.js', 'ai-import-sessions.js', 'ai-question-sessions.js', 'ai-settings.js', 'ai-transport.js',
   'ai/settings-actions.js', 'ai/analysis-save.js',
@@ -257,6 +259,7 @@ export async function prepareWeb(sourceDir, projectDir) {
   validateSharedStyles(transformed.html);
   const bridge = await build({ entryPoints: [path.join(frontend, 'bridge.js')], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2022', legalComments: 'inline' });
   const desktopHtml = applyDesktopStyles(transformed.html)
+    .replace('<script src="./app.js"></script>', (app) => [...migrationScripts.map((name) => `<script src="./${name}"></script>`), app].join('\n'))
     .replace(/<script src="\.\/(?:platform\/index|app)\.js"><\/script>/, (script) => `<script src="./bridge.js"></script>\n<script src="./adapter.js"></script>\n<script src="./harness.js"></script>\n<script src="./codebuddy-login.js"></script>\n${script}`)
     .replace(/<body\b[^>]*>/i, (body) => `${body}\n${titlebarAssets.get('titlebar.html')}`)
     .replace(/<\/body>/i, '  <script src="./titlebar.js"></script>\n</body>');

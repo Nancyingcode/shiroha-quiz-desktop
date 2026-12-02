@@ -15,6 +15,19 @@ use std::{
 const SCHEMA_VERSION: u32 = 2;
 const MAX_SNAPSHOT_BYTES: usize = 256 * 1024 * 1024;
 type Entries = BTreeMap<(String, String), String>;
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplacementReceipt {
+    pub generation: String,
+    pub revision: i64,
+    pub checkpoint_id: Option<String>,
+}
+
+enum WriteMode<'a> {
+    Save,
+    Replace(Option<&'a str>),
+}
+
 pub struct Store {
     connection: Connection,
     root: DataRoot,
@@ -597,13 +610,20 @@ impl Store {
     ) -> Result<i64> {
         validate(snapshot)?;
         if self.operation(operation)?.is_some() {
-            return self.write_digest(operation, expected_revision, snapshot, None, &[], true);
+            return self.write_digest(
+                operation,
+                expected_revision,
+                snapshot,
+                None,
+                &[],
+                WriteMode::Replace(None),
+            );
         }
         if self.revision()? != expected_revision {
             return Err(Error::new("revision_conflict"));
         }
-        self.checkpoint()?;
-        self.replace_after_checkpoint(operation, expected_revision, snapshot, None)
+        let checkpoint_id = self.checkpoint_id()?;
+        self.replace_after_checkpoint(operation, expected_revision, snapshot, None, &checkpoint_id)
     }
     pub fn replace_after_checkpoint(
         &mut self,
@@ -611,6 +631,7 @@ impl Store {
         expected_revision: i64,
         snapshot: &Value,
         request_digest: Option<String>,
+        checkpoint_id: &str,
     ) -> Result<i64> {
         self.write_digest(
             operation,
@@ -618,14 +639,14 @@ impl Store {
             snapshot,
             request_digest,
             &[],
-            true,
+            WriteMode::Replace(Some(checkpoint_id)),
         )
     }
     pub fn confirm_replacement(
         &self,
         operation: &str,
         digest: &str,
-    ) -> Result<Option<(String, i64)>> {
+    ) -> Result<Option<ReplacementReceipt>> {
         let result: Option<(String, i64)> = self
             .connection
             .query_row(
@@ -637,14 +658,24 @@ impl Store {
         let Some((stored, revision)) = result else {
             return Ok(None);
         };
-        let (request, generation) = stored
-            .rsplit_once(':')
+        let result = stored
+            .strip_prefix(digest)
+            .and_then(|suffix| suffix.strip_prefix(':'))
             .ok_or_else(|| Error::new("duplicate_operation"))?;
-        if request != digest {
+        // 早期回执只有代次；同库恢复后仍可识别它，不能把其他操作的恢复点配给旧回执。
+        let (generation, checkpoint_id) = match result.split_once('|') {
+            Some((generation, id)) => (generation, Some(id.to_owned())),
+            None => (result, None),
+        };
+        if uuid::Uuid::parse_str(generation).is_err() {
             return Err(Error::new("duplicate_operation"));
         }
         self.assert_generation(generation)?;
-        Ok(Some((generation.to_owned(), revision)))
+        Ok(Some(ReplacementReceipt {
+            generation: generation.to_owned(),
+            revision,
+            checkpoint_id,
+        }))
     }
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_mode(path, true)
@@ -818,13 +849,35 @@ impl Store {
         }
         Ok(value)
     }
+    pub(crate) fn stage_restore_media(&self, snapshot: &mut Value) -> Result<()> {
+        if serde_json::to_vec(snapshot)?.len() > MAX_SNAPSHOT_BYTES {
+            return Err(Error::new("response_too_large"));
+        }
+        // 恢复点已就绪；此时只写入按内容寻址的媒体，未提交引用不会影响旧题库或旧服务授权。
+        let directory = self.data.join("media");
+        media::transform(snapshot, &directory, false).map_err(|error| {
+            if error.code == "quota_exceeded" {
+                Error::new("restore_space")
+            } else {
+                error
+            }
+        })?;
+        media::verify_references(snapshot, &directory)
+    }
     pub fn write(
         &mut self,
         operation: &str,
         expected_revision: i64,
         snapshot: &Value,
     ) -> Result<i64> {
-        self.write_digest(operation, expected_revision, snapshot, None, &[], false)
+        self.write_digest(
+            operation,
+            expected_revision,
+            snapshot,
+            None,
+            &[],
+            WriteMode::Save,
+        )
     }
     pub fn commit(
         &mut self,
@@ -900,7 +953,7 @@ impl Store {
             &snapshot,
             Some(hash),
             &actions.into_iter().collect::<Vec<_>>(),
-            false,
+            WriteMode::Save,
         )
     }
     fn check_rebase(&self, change: &crate::changes::Change, base: i64) -> Result<()> {
@@ -938,28 +991,30 @@ impl Store {
         snapshot: &Value,
         request_digest: Option<String>,
         actions: &[(String, String)],
-        replace_generation: bool,
+        mode: WriteMode<'_>,
     ) -> Result<i64> {
         validate(snapshot)?;
         let encoded = serde_json::to_vec(snapshot)?;
         if encoded.len() > MAX_SNAPSHOT_BYTES || operation.is_empty() || operation.len() > 256 {
             return Err(Error::new("invalid_input"));
         }
+        let replacing = matches!(mode, WriteMode::Replace(_));
         let hash = request_digest.unwrap_or_else(|| {
-            let kind = if replace_generation {
-                "replace"
-            } else {
-                "snapshot"
-            };
+            let kind = if replacing { "replace" } else { "snapshot" };
             format!("{kind}:{expected_revision}:{}", media::digest(&encoded))
         });
-        let restored_generation = replace_generation.then(|| uuid::Uuid::new_v4().to_string());
+        let restored_generation = replacing.then(|| uuid::Uuid::new_v4().to_string());
         // 恢复完成即轮换代次。把结果代次与请求摘要写入同一回执，断线重试才能识别原事务。
         let hash = if let Some(generation) = &restored_generation {
-            if let Some((_, revision)) = self.confirm_replacement(operation, &hash)? {
-                return Ok(revision);
+            if let Some(receipt) = self.confirm_replacement(operation, &hash)? {
+                return Ok(receipt.revision);
             }
-            format!("{hash}:{generation}")
+            match mode {
+                WriteMode::Replace(Some(checkpoint_id)) => {
+                    format!("{hash}:{generation}|{checkpoint_id}")
+                }
+                _ => format!("{hash}:{generation}"),
+            }
         } else {
             hash
         };
@@ -1036,8 +1091,36 @@ impl Store {
         transaction.commit()?;
         Ok(revision)
     }
+    pub fn checkpoint_id(&self) -> Result<String> {
+        self.checkpoint()?
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| Error::new("storage_unavailable"))
+    }
     pub fn checkpoint(&self) -> Result<PathBuf> {
         let before = self.read()?;
+        // SQLite 备份复制完整逻辑页（含 WAL），恢复点也保留已有媒体。两者都要在同一数据卷落盘。
+        let pages: i64 = self
+            .connection
+            .pragma_query_value(None, "page_count", |row| row.get(0))?;
+        let page_size: i64 = self
+            .connection
+            .pragma_query_value(None, "page_size", |row| row.get(0))?;
+        let mut required = pages
+            .checked_mul(page_size)
+            .and_then(|size| u64::try_from(size).ok())
+            .ok_or_else(|| Error::new("corrupt_data"))?;
+        for entry in fs::read_dir(self.data.join("media"))? {
+            let entry = entry?;
+            reject_links(&entry.path())?;
+            if entry.file_type()?.is_file() && entry.file_name().to_string_lossy().len() == 64 {
+                required = required.saturating_add(entry.metadata()?.len());
+            }
+        }
+        if !crate::paths::has_free_bytes(&self.root.path, required)? {
+            return Err(Error::new("restore_space"));
+        }
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Error::new("storage_unavailable"))?

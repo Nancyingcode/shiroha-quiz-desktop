@@ -7,6 +7,112 @@ function platform(scope) {
   return vm.runInNewContext('ShirohaPlatform', scope);
 }
 
+test('migration pins the complete read, replacement, merge and rollback to the previewed revision', async () => {
+  const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
+  const before = { schemaVersion: 1, activeBankId: '', banks: [], records: [], favorites: {}, wrongBook: {}, settings: {}, crossPlatformMeta: {} };
+  const from = { revision: 7, generation: 'preview' };
+  const receipt = { revision: 8, generation: 'replaced', checkpointId: 'revision-7-100' };
+  let replacements = 0;
+  const scope = {
+    ShirohaDesktopHost: {
+      invoke: async (/** @type {string} */ command, /** @type {{query?:Record<string,unknown>,operationId?:string,expectedGeneration?:string,expectedRevision?:number,changes?:unknown[]}} */ args) => {
+        if (command === 'local_initialize') { return { revision: 5, generation: 'older', hasData: true }; }
+        if (args?.query?.kind === 'migration_snapshot') { return { ...from, snapshot: before }; }
+        if (command === 'local_commit') {
+          assert.equal(args.expectedRevision, from.revision);
+          assert.equal(args.expectedGeneration, from.generation);
+          assert.equal(args.operationId, 'merge');
+          assert.deepEqual(structuredClone(args.changes?.[0]), { kind: 'migration_merge' });
+          return { revision: 8 };
+        }
+        if (command === 'local_replace') {
+          assert.equal(args.operationId, 'same-operation');
+          assert.equal(args.expectedRevision, from.revision);
+          assert.equal(args.expectedGeneration, from.generation);
+          replacements += 1;
+          if (replacements === 1) { throw new Error('lost IPC reply'); }
+          return receipt;
+        }
+        if (args?.query?.kind === 'restore') {
+          assert.deepEqual(structuredClone(args.query), {
+            kind: 'restore',
+            snapshot_id: receipt.checkpointId,
+            expected_generation: receipt.generation,
+            expected_revision: receipt.revision,
+            operation_id: 'rollback',
+          });
+          return { revision: 9, generation: 'rolled-back', checkpointId: 'revision-8-200' };
+        }
+        return assert.fail(command);
+      },
+    },
+    ShirohaBrowser: {},
+    ShirohaSaveQueue: { create: () => ({}) },
+    structuredClone,
+  };
+  vm.runInNewContext(source, scope);
+  const storage = vm.runInNewContext('ShirohaPlatform.storage', scope);
+  await storage.initialize();
+  assert.deepEqual(await storage.readMigrationSnapshot(), { ...from, snapshot: before });
+  assert.deepEqual(structuredClone(await storage.commitMigrationMerge(before, { ...before, records: [{ id: 'r' }] }, from, 'merge')), { generation: from.generation, revision: 8 });
+  assert.deepEqual(await storage.replaceMigrationSnapshot(before, from, 'same-operation'), receipt);
+  assert.equal(replacements, 2);
+  assert.throws(() => storage.prepareWrite(before, 'obsolete'), { code: 'revision_conflict' });
+  assert.equal((await storage.restoreMigrationCheckpoint(receipt.checkpointId, receipt, 'rollback')).revision, 9);
+});
+
+test('migration file picker reads only granted bytes and releases the grant before returning', async () => {
+  const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
+  let released = false;
+  const scope = {
+    ShirohaDesktopHost: {
+      invoke: async (/** @type {string} */ command, /** @type {{request:{kind:string,token?:string}}} */ args) => {
+        assert.equal(command, 'local_file');
+        if (args.request.kind === 'choose_import') { return released ? null : { name: '迁移.json', sizeBytes: 2, token: 't' }; }
+        assert.equal(args.request.token, 't');
+        if (args.request.kind === 'read') { return [123, 125]; }
+        assert.equal(args.request.kind, 'release');
+        released = true;
+        return null;
+      },
+    },
+    ShirohaBrowser: { files: {} },
+    ShirohaSaveQueue: { create: () => ({}) },
+    File,
+  };
+  vm.runInNewContext(source, scope);
+  const files = vm.runInNewContext('ShirohaPlatform.files', scope);
+  const chosen = await files.chooseMigrationFile();
+  assert.equal(chosen.name, '迁移.json');
+  assert.equal(await chosen.text(), '{}');
+  assert.equal(released, true);
+  assert.equal(await files.chooseMigrationFile(), null);
+});
+
+test('migration export checks the destination capacity and reports the user-selected name after finish', async () => {
+  const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
+  /** @type {string[]} */ const steps = [];
+  const scope = {
+    ShirohaDesktopHost: {
+      invoke: async (/** @type {string} */ command, /** @type {{request:{kind:string,size_bytes?:number}}} */ args) => {
+        assert.equal(command, 'local_file');
+        steps.push(args.request.kind);
+        if (args.request.kind === 'choose_export') {
+          assert.equal(args.request.size_bytes, 2);
+          return { name: 'renamed.json', sizeBytes: 0, token: 'token' };
+        }
+        return null;
+      },
+    },
+    ShirohaBrowser: {},
+    ShirohaSaveQueue: { create: () => ({}) },
+  };
+  vm.runInNewContext(source, scope);
+  const result = await vm.runInNewContext('ShirohaPlatform.download', scope)('suggested.json', new Blob(['{}']));
+  assert.equal(result, 'renamed.json');
+  assert.deepEqual(steps, ['choose_export', 'append', 'finish', 'release']);
+});
+
 test('复盘正文惰性读取与释放保留轻量摘要，重读不产生写入', async () => {
   const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
   const metadata = { version: 1, completion: 'ended_early', submitMode: 'single', timing: 'active', unanswered: 1 };

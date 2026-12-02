@@ -1,5 +1,6 @@
 import type { Snapshot } from './contracts';
 export interface LibraryVersion { generation:string; revision:number }
+export interface MigrationReceipt extends LibraryVersion {checkpointId:string}
 export interface AnswerAction {actionId:string;bankId:string;questionId:string;correct:boolean;answer:string[];timestamp:number}
 export interface WindowNavigation {activeBankId:string;practiceScope:unknown}
 export interface BrowserStorage {
@@ -8,6 +9,11 @@ export interface BrowserStorage {
   write(snapshot: Snapshot, id: string, revision: number): Promise<{revision:number}>;
   prepareWrite?(snapshot:Snapshot,id:string,answers?:readonly AnswerAction[],strictRevision?:boolean):()=>Promise<{revision:number}>;
   exportSnapshot?():Promise<Snapshot|null>;
+  blockMigrationWrites?():void;
+  readMigrationSnapshot?():Promise<LibraryVersion & {snapshot:Snapshot|null}>;
+  replaceMigrationSnapshot?(snapshot:Snapshot,expected:LibraryVersion,operationId:string):Promise<MigrationReceipt>;
+  restoreMigrationCheckpoint?(checkpointId:string,expected:LibraryVersion,operationId:string):Promise<MigrationReceipt>;
+  commitMigrationMerge?(before:Snapshot,after:Snapshot,expected:LibraryVersion,operationId:string):Promise<LibraryVersion>;
   version?(): LibraryVersion;
   latestVersion?(): Promise<LibraryVersion>;
   seed?(snapshot:Snapshot):Promise<Snapshot|null>;
@@ -62,6 +68,7 @@ export interface BrowserCredentials extends BrowserNetwork {
   reset():void|Promise<void>;
 }
 export interface BrowserFiles {
+  chooseMigrationFile?():Promise<File|null>;
   readBuffer(file:Blob):Promise<ArrayBuffer>;
   readText(file:Blob):Promise<string>;
 }
@@ -144,6 +151,6 @@ export interface BrowserGlobals {
     preferences:BrowserPreferences;
     media:BrowserMedia;
     resourceJson(url:string):Promise<unknown>;
-    download(name:string, blob:Blob):void|Promise<void>;
+    download(name:string, blob:Blob):void|Promise<void|string>;
   };
 }

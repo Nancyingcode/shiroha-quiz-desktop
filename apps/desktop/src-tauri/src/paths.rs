@@ -8,6 +8,39 @@ pub struct DataRoot {
     _lock: File,
 }
 
+// 空间属于用户所选的实际卷，配额可能低于磁盘总剩余空间；写入仍须处理检查后的并发占用。
+#[cfg(windows)]
+pub(crate) fn has_free_bytes(directory: &Path, needed: u64) -> std::io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let mut wide: Vec<u16> = directory.as_os_str().encode_wide().collect();
+    // Windows 的 UNC 共享根必须以目录分隔符结尾。
+    if !wide.ends_with(&[u16::from(b'\\')]) {
+        wide.push(u16::from(b'\\'));
+    }
+    wide.push(0);
+    let mut available: u64 = 0;
+    // SAFETY: 路径以 NUL 结尾，在调用期间存活；只传一个有效的 u64 输出指针。
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(available >= needed)
+}
+
+// 桌面发行仅面向 Windows，其他宿主的存储测试仍依赖实际 I/O 错误处理。
+#[cfg(not(windows))]
+pub(crate) fn has_free_bytes(_directory: &Path, _needed: u64) -> std::io::Result<bool> {
+    Ok(true)
+}
+
 pub fn reject_links(path: &Path) -> std::io::Result<()> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {

@@ -69,20 +69,31 @@ fn lost_replacement_response_is_bound_to_page_request_and_resulting_generation()
     let original = snapshot();
     store.write("seed", 0, &original).unwrap();
     let digest = "restore:fixture-request-hash";
+    let checkpoint_id = store.checkpoint_id().unwrap();
     store
-        .replace_after_checkpoint("page-a:op", 1, &original, Some(digest.into()))
+        .replace_after_checkpoint(
+            "page-a:op",
+            1,
+            &original,
+            Some(digest.into()),
+            &checkpoint_id,
+        )
         .unwrap();
     let generation = store.generation().unwrap();
     drop(store);
     let mut store = Store::open(&f.0).unwrap();
-    assert_eq!(
-        store.confirm_replacement("page-a:op", digest).unwrap(),
-        Some((generation, 2))
-    );
-    assert_eq!(
-        store.confirm_replacement("page-b:op", digest).unwrap(),
-        None
-    );
+    let replay = store
+        .confirm_replacement("page-a:op", digest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.generation, generation);
+    assert_eq!(replay.revision, 2);
+    assert_eq!(replay.checkpoint_id.as_ref(), Some(&checkpoint_id));
+    assert_eq!(store.snapshot_contents(&checkpoint_id).unwrap(), original);
+    assert!(store
+        .confirm_replacement("page-b:op", digest)
+        .unwrap()
+        .is_none());
     assert_eq!(
         store
             .confirm_replacement("page-a:op", "other-source")
@@ -97,6 +108,39 @@ fn lost_replacement_response_is_bound_to_page_request_and_resulting_generation()
             .unwrap_err()
             .code,
         "generation_conflict"
+    );
+}
+
+#[test]
+fn migration_merge_preserves_historical_favorites_and_rejects_any_stale_preview() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    let original = snapshot();
+    store.write("initial", 0, &original).unwrap();
+    let changes = || {
+        serde_json::from_value(json!([
+        {"kind":"migration_merge"},
+        {"kind":"header_field","path":["favorites","a"],"before":[],"after":[["deleted-question"]]},
+        {"kind":"header_field","path":["crossPlatformMeta","favoriteQuestions","a","deleted-question"],
+            "before":[],"after":[{"favoritedAt":1000,"question":{"id":"deleted-question","question":"历史题"}}]}
+    ])).unwrap()
+    };
+    let generation = store.generation().unwrap();
+    assert_eq!(store.commit("first-merge", 1, changes()).unwrap(), 2);
+    assert_eq!(store.commit("first-merge", 1, changes()).unwrap(), 2);
+    assert_eq!(
+        store
+            .commit("stale-preview", 1, changes())
+            .unwrap_err()
+            .code,
+        "revision_conflict"
+    );
+    assert_eq!(store.generation().unwrap(), generation);
+    let merged = store.read().unwrap().unwrap();
+    assert_eq!(merged["favorites"]["a"], json!(["deleted-question"]));
+    assert_eq!(
+        merged["crossPlatformMeta"]["favoriteQuestions"]["a"]["deleted-question"]["favoritedAt"],
+        1000
     );
 }
 

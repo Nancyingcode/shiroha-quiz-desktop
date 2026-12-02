@@ -10,8 +10,10 @@ import { prepareWeb } from '../scripts/prepare-web.mjs';
 
 const desktop = fileURLToPath(new URL('..', import.meta.url));
 const web = path.resolve(desktop, '../web');
+const migration = ['backup/migration-data.js', 'backup/migration.js', 'backup/migration-view.js'];
 const injected = new Set([
   'bridge.js', 'adapter.js', 'harness.js', 'codebuddy-login.js', 'titlebar.js', 'desktop-events.js',
+  ...migration,
 ]);
 const offline = [
   'libs/pdf.min.mjs', 'libs/pdf.worker.min.mjs', 'libs/wasm/openjpeg.wasm',
@@ -33,11 +35,13 @@ async function assertScripts(output, expected) {
   const index = expected.indexOf('platform/index.js');
   assert(index >= 0);
   const actual = scripts(html);
+  const app = expected.indexOf('app.js');
+  assert(app > index);
   const desktopExpected = [...expected.slice(0, index), 'bridge.js', 'adapter.js', 'harness.js', 'codebuddy-login.js',
-    ...expected.slice(index), 'desktop-events.js', 'titlebar.js'];
+    ...expected.slice(index, app), ...migration, ...expected.slice(app), 'desktop-events.js', 'titlebar.js'];
   assert.deepEqual(actual, desktopExpected);
   assert.equal(new Set(actual).size, actual.length);
-  for (const name of expected) {
+  for (const name of [...expected, ...migration]) {
     assert.deepEqual(await readFile(path.join(output, name)), await readFile(path.join(web, name)), name);
   }
 }
@@ -96,7 +100,7 @@ test('actual Web and generated desktop scripts retain order, bytes, offline asse
   }
   const old = new Date('2001-01-01T00:00:00Z');
   const unchanged = [...new Set([
-    'index.html', 'desktop-events.js', ...expected, ...offline, ...licenses, ...thirdParty,
+    'index.html', 'desktop-events.js', ...expected, ...migration, ...offline, ...licenses, ...thirdParty,
   ])];
   for (const name of unchanged) { await utimes(path.join(output, name), old, old); }
   await prepareWeb(web, project);
