@@ -1,5 +1,5 @@
-use crate::files::{FilePurpose, Files};
-use crate::tasks::Tasks;
+use crate::files::FilePurpose;
+use crate::page_resources::{self, Pages};
 use crate::{
     error::{Error, Result},
     storage::Store,
@@ -10,9 +10,8 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
+use tauri::Manager;
 
-#[derive(Clone, Default)]
-pub struct LocalFiles(pub Arc<Mutex<Files>>);
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
@@ -26,13 +25,24 @@ pub enum Query {
     Hydrate {
         value: Value,
         revision: i64,
+        generation: String,
     },
     Summary,
+    Version,
+    Seed {
+        snapshot: Value,
+        generation: String,
+    },
+    LatestQuestions {
+        bank_id: String,
+        ids: Vec<String>,
+    },
     Details {
         collection: String,
         bank_id: String,
         ids: Vec<String>,
         revision: i64,
+        generation: String,
     },
     Page {
         collection: String,
@@ -45,6 +55,7 @@ pub enum Query {
         snapshot_id: String,
         operation_id: String,
         expected_revision: i64,
+        expected_generation: String,
     },
 }
 #[derive(Clone, Copy, Default, Deserialize)]
@@ -100,11 +111,13 @@ pub enum FileRequest {
 pub struct LocalData(pub Arc<Mutex<Option<Store>>>, pub PathBuf);
 
 pub(crate) fn authorize(window: &tauri::WebviewWindow) -> Result<()> {
+    use tauri::Manager;
     let url = window.url().map_err(|_| Error::new("permission_denied"))?;
-    authorize_source(window.label(), &url)
+    let windows = window.state::<crate::window_state::Windows>();
+    authorize_source(windows.contains(window.label()), &url)
 }
 
-fn authorize_source(label: &str, url: &url::Url) -> Result<()> {
+fn authorize_source(registered: bool, url: &url::Url) -> Result<()> {
     let packaged = url.port().is_none()
         && ((url.scheme() == "tauri" && url.host_str() == Some("localhost"))
             || (matches!(url.scheme(), "http" | "https")
@@ -115,7 +128,7 @@ fn authorize_source(label: &str, url: &url::Url) -> Result<()> {
         && url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
         && url.port() == Some(51736);
-    if label != "main" || !(packaged || development) {
+    if !registered || !(packaged || development) {
         return Err(Error::new("permission_denied"));
     }
     Ok(())
@@ -124,102 +137,101 @@ fn authorize_source(label: &str, url: &url::Url) -> Result<()> {
 pub async fn local_query(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
-    services: tauri::State<'_, Arc<crate::services::Services>>,
-    harness: tauri::State<'_, Arc<crate::harness::Harness>>,
+    page_id: String,
     query: Query,
 ) -> Result<Value> {
     authorize(&window)?;
-    let restore_guard = if matches!(
-        query,
-        Query::Recover { .. } | Query::RecoverImport { .. } | Query::Restore { .. }
-    ) {
-        let execution = harness.inner().clone();
-        let guard = tauri::async_runtime::spawn_blocking(move || execution.begin_restore())
+    let page = crate::page_resources::current(&window, &page_id)?;
+    let data = state.inner().clone();
+    match query {
+        Query::Recover { .. } | Query::RecoverImport { .. } => {
+            return crate::window_restore::recover(&window, page, data, query).await;
+        }
+        Query::Restore {
+            snapshot_id,
+            operation_id,
+            expected_revision,
+            expected_generation,
+        } => {
+            let request = crate::window_restore::Replacement {
+                source: crate::window_restore::Source::Checkpoint(snapshot_id),
+                generation: expected_generation,
+                revision: expected_revision,
+                operation: page.operation_key(&operation_id)?,
+            };
+            return crate::window_restore::replace(&window, page, data, request).await;
+        }
+        Query::RecoverySnapshots => {
+            return tauri::async_runtime::spawn_blocking(move || {
+                let current = data
+                    .0
+                    .lock()
+                    .map_err(|_| Error::new("storage_unavailable"))?;
+                let names = match current.as_ref() {
+                    Some(store) => store.snapshots()?,
+                    None => Store::recovery_snapshots(&data.1)?,
+                };
+                Ok(json!(names))
+            })
             .await
-            .map_err(|_| Error::new("harness_unavailable"))??;
-        harness.invalidate_codebuddy_for_restore().await?;
-        services.invalidate()?;
-        Some(guard)
-    } else {
-        None
-    };
-    if matches!(
-        query,
-        Query::RecoverySnapshots | Query::Recover { .. } | Query::RecoverImport { .. }
-    ) {
-        let state = state.inner().clone();
-        return tauri::async_runtime::spawn_blocking(move || {
-            let _restore_guard = restore_guard;
-            let mut current = state
-                .0
-                .lock()
-                .map_err(|_| Error::new("storage_unavailable"))?;
-            match query {
-                Query::RecoverySnapshots => match current.as_ref() {
-                    Some(store) => Ok(json!(store.snapshots()?)),
-                    None => Ok(json!(Store::recovery_snapshots(&state.1)?)),
-                },
-                recovery @ (Query::Recover { .. } | Query::RecoverImport { .. }) => {
-                    let existing = match current.take() {
-                        Some(store) => Some(store),
-                        None => Store::open(&state.1).ok(),
-                    };
-                    if let Some(store) = existing {
-                        if store.read().is_ok() {
-                            *current = Some(store);
-                            return Err(Error::new("invalid_transition"));
-                        }
-                    }
-                    match recovery {
-                        Query::Recover { snapshot_id } => Store::recover(&state.1, &snapshot_id)?,
-                        Query::RecoverImport { snapshot } => {
-                            Store::recover_import(&state.1, &snapshot)?
-                        }
-                        _ => return Err(Error::new("invalid_input")),
-                    }
-                    *current = Some(Store::open(&state.1)?);
-                    Ok(json!({"recovered":true}))
-                }
-                _ => Err(Error::new("invalid_input")),
-            }
-        })
-        .await
-        .map_err(|_| Error::new("storage_unavailable"))?;
+            .map_err(|_| Error::new("storage_unavailable"))?;
+        }
+        _ => {}
     }
-    run(state.inner().clone(), move |store| {
-        let _restore_guard = restore_guard;
-        match query {
-            Query::RecoverySnapshots | Query::Recover { .. } | Query::RecoverImport { .. } => {
-                Err(Error::new("invalid_input"))
+    run(data, move |store| match query {
+        Query::RecoverySnapshots
+        | Query::Recover { .. }
+        | Query::RecoverImport { .. }
+        | Query::Restore { .. } => Err(Error::new("invalid_input")),
+        Query::Hydrate {
+            value,
+            revision,
+            generation,
+        } => {
+            store.assert_generation(&generation)?;
+            store.hydrate(value, revision)
+        }
+        Query::Summary => store.summary_response(),
+        Query::Version => {
+            Ok(json!({"revision":store.revision()?,"generation":store.generation()?}))
+        }
+        Query::Seed {
+            snapshot,
+            generation,
+        } => {
+            crate::window_sync::writable(window.app_handle(), window.label())?;
+            store.assert_generation(&generation)?;
+            if !store.has_data()? {
+                let revision = store.write("first-library", 0, &snapshot)?;
+                crate::window_sync::changed(&window, &generation, revision);
             }
-            Query::Hydrate { value, revision } => store.hydrate(value, revision),
-            Query::Summary => Ok(json!({"revision":store.revision()?,"snapshot":store.summary()?})),
-            Query::Details {
-                collection,
-                bank_id,
-                ids,
-                revision,
-            } => Ok(json!(store.details(
+            store.summary_response()
+        }
+        Query::LatestQuestions { bank_id, ids } => {
+            Ok(json!(store.latest_questions(&bank_id, &ids)?))
+        }
+        Query::Details {
+            collection,
+            bank_id,
+            ids,
+            revision,
+            generation,
+        } => {
+            store.assert_generation(&generation)?;
+            Ok(json!(store.details(
                 &collection,
                 &bank_id,
                 &ids,
                 revision
-            )?)),
-            Query::Page {
-                collection,
-                bank_id,
-                cursor,
-                limit,
-            } => store.page(&collection, &bank_id, cursor.as_deref(), limit),
-            Query::Snapshots => Ok(json!(store.snapshots()?)),
-            Query::Restore {
-                snapshot_id,
-                operation_id,
-                expected_revision,
-            } => {
-                Ok(json!({"revision":store.restore(&snapshot_id,&operation_id,expected_revision)?}))
-            }
+            )?))
         }
+        Query::Page {
+            collection,
+            bank_id,
+            cursor,
+            limit,
+        } => store.page(&collection, &bank_id, cursor.as_deref(), limit),
+        Query::Snapshots => Ok(json!(store.snapshots()?)),
     })
     .await
 }
@@ -242,21 +254,24 @@ pub(crate) async fn run<T: Send + 'static>(
 }
 
 #[tauri::command]
+pub fn local_page(window: tauri::WebviewWindow) -> Result<String> {
+    authorize(&window)?;
+    Ok(window
+        .state::<Pages>()
+        .for_window(window.label())?
+        .id()
+        .into())
+}
+
+#[tauri::command]
 pub async fn local_initialize(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
-    files: tauri::State<'_, LocalFiles>,
+    page_id: String,
 ) -> Result<Value> {
-    authorize(&window)?;
-    files
-        .0
-        .lock()
-        .map_err(|_| Error::new("storage_unavailable"))?
-        .reset()?;
-    run(state.inner().clone(), |store| {
-        Ok(json!({"revision":store.revision()?,"hasData":store.has_data()?}))
-    })
-    .await
+    page_resources::current(&window, &page_id)?;
+    crate::window_sync::writable(window.app_handle(), window.label())?;
+    run(state.inner().clone(), |store| store.summary_response()).await
 }
 #[tauri::command]
 pub async fn local_read(
@@ -270,12 +285,16 @@ pub async fn local_read(
 pub async fn local_commit(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
-    tasks: tauri::State<'_, Tasks>,
+    page_id: String,
     operation_id: String,
     expected_revision: i64,
+    expected_generation: String,
     changes: Vec<crate::changes::Change>,
 ) -> Result<Value> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let task_id = operation_id;
+    let operation_id = page.operation_key(&task_id)?;
+    let tasks = page.tasks.clone();
     let known = run(state.inner().clone(), {
         let id = operation_id.clone();
         move |store| store.operation(&id)
@@ -283,31 +302,41 @@ pub async fn local_commit(
     .await?;
     if known.is_some() {
         return run(state.inner().clone(), move |store| {
+            store.assert_generation(&expected_generation)?;
             Ok(json!({"revision":store.commit(&operation_id,expected_revision,changes)?}))
         })
         .await;
     }
-    tasks.begin(&operation_id)?;
-    let progress = tasks.inner().clone();
+    page.with_live(|| tasks.begin(&task_id))?;
+    let committing_task = task_id.clone();
+    let progress = tasks.clone();
     let id = operation_id.clone();
     let result = run(state.inner().clone(), move |store| {
-        progress.committing(&id)?;
-        Ok(json!({"revision":store.commit(&id,expected_revision,changes)?}))
+        crate::window_sync::writable(window.app_handle(), window.label())?;
+        store.assert_generation(&expected_generation)?;
+        page.with_live(|| progress.committing(&committing_task))?;
+        let revision = store.commit(&id, expected_revision, changes)?;
+        crate::window_sync::changed(&window, &expected_generation, revision);
+        Ok(json!({"revision":revision,"generation":expected_generation}))
     })
     .await;
-    tasks.finish(&operation_id, result.is_ok())?;
+    tasks.finish(&task_id, result.is_ok())?;
     result
 }
 #[tauri::command]
 pub async fn local_write(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
-    tasks: tauri::State<'_, Tasks>,
+    page_id: String,
     snapshot: Value,
     operation_id: String,
     expected_revision: i64,
+    expected_generation: String,
 ) -> Result<Value> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let task_id = operation_id;
+    let operation_id = page.operation_key(&task_id)?;
+    let tasks = page.tasks.clone();
     let known = run(state.inner().clone(), {
         let id = operation_id.clone();
         move |store| store.operation(&id)
@@ -315,34 +344,43 @@ pub async fn local_write(
     .await?;
     if known.is_some() {
         return run(state.inner().clone(), move |store| {
+            store.assert_generation(&expected_generation)?;
             Ok(json!({"revision":store.write(&operation_id,expected_revision,&snapshot)?}))
         })
         .await;
     }
-    tasks.begin(&operation_id)?;
-    let progress = tasks.inner().clone();
+    page.with_live(|| tasks.begin(&task_id))?;
+    let committing_task = task_id.clone();
+    let progress = tasks.clone();
     let id = operation_id.clone();
     let result = run(state.inner().clone(), move |store| {
-        progress.committing(&id)?;
-        Ok(json!({"revision":store.write(&id,expected_revision,&snapshot)?}))
+        crate::window_sync::writable(window.app_handle(), window.label())?;
+        store.assert_generation(&expected_generation)?;
+        if store.has_data()? {
+            return Err(Error::new("revision_conflict"));
+        }
+        page.with_live(|| progress.committing(&committing_task))?;
+        let revision = store.write(&id, expected_revision, &snapshot)?;
+        crate::window_sync::changed(&window, &expected_generation, revision);
+        Ok(json!({"revision":revision,"generation":expected_generation}))
     })
     .await;
-    tasks.finish(&operation_id, result.is_ok())?;
+    tasks.finish(&task_id, result.is_ok())?;
     result
 }
 
 #[tauri::command]
 pub fn local_task(
     window: tauri::WebviewWindow,
-    tasks: tauri::State<'_, Tasks>,
+    page_id: String,
     task_id: String,
     cancel: bool,
 ) -> Result<Value> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
     if cancel {
-        tasks.cancel(&task_id)
+        page.tasks.cancel(&task_id)
     } else {
-        tasks.get(&task_id)
+        page.tasks.get(&task_id)
     }
 }
 #[tauri::command]
@@ -350,9 +388,13 @@ pub async fn local_operation(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
     operation_id: String,
+    expected_generation: String,
+    page_id: String,
 ) -> Result<Option<Value>> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let operation_id = page.operation_key(&operation_id)?;
     run(state.inner().clone(), move |store| {
+        store.assert_generation(&expected_generation)?;
         Ok(store
             .operation(&operation_id)?
             .map(|revision| json!({"revision":revision})))
@@ -380,66 +422,74 @@ pub async fn local_checkpoint(
 pub async fn local_migrate(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
+    page_id: String,
     snapshot: Value,
 ) -> Result<Value> {
+    use tauri::Manager;
     authorize(&window)?;
-    run(state.inner().clone(), move |store| {
-        Ok(json!({"revision":store.migrate(&snapshot)?,"credentials":"pending"}))
+    let page = crate::page_resources::current(&window, &page_id)?;
+    let caller = window.clone();
+    let (generation, revision) = run(state.inner().clone(), move |store| {
+        page.with_live(|| {
+            crate::window_sync::writable(caller.app_handle(), caller.label())?;
+            let revision = store.migrate(&snapshot)?;
+            Ok((store.generation()?, revision))
+        })
     })
-    .await
+    .await?;
+    crate::window_sync::changed(&window, &generation, revision);
+    Ok(json!({"revision":revision,"generation":generation,"credentials":"pending"}))
 }
+
 #[tauri::command]
 pub async fn local_replace(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, LocalData>,
-    services: tauri::State<'_, Arc<crate::services::Services>>,
-    harness: tauri::State<'_, Arc<crate::harness::Harness>>,
+    page_id: String,
     snapshot: Value,
     operation_id: String,
     expected_revision: i64,
+    expected_generation: String,
 ) -> Result<Value> {
     authorize(&window)?;
-    let execution = harness.inner().clone();
-    let restore_guard = tauri::async_runtime::spawn_blocking(move || execution.begin_restore())
-        .await
-        .map_err(|_| Error::new("harness_unavailable"))??;
-    harness.invalidate_codebuddy_for_restore().await?;
-    services.invalidate()?;
-    run(state.inner().clone(), move |store| {
-        let _restore_guard = restore_guard;
-        Ok(json!({"revision":store.replace(&operation_id,expected_revision,&snapshot)?}))
-    })
-    .await
+    let page = crate::page_resources::current(&window, &page_id)?;
+    let request = crate::window_restore::Replacement {
+        source: crate::window_restore::Source::Backup(snapshot),
+        generation: expected_generation,
+        revision: expected_revision,
+        operation: page.operation_key(&operation_id)?,
+    };
+    crate::window_restore::replace(&window, page, state.inner().clone(), request).await
 }
 
 #[tauri::command]
 pub async fn local_file(
     window: tauri::WebviewWindow,
-    state: tauri::State<'_, LocalFiles>,
+    page_id: String,
     request: FileRequest,
 ) -> Result<Value> {
-    authorize(&window)?;
-    let state = state.inner().clone();
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = if matches!(
+        request,
+        FileRequest::ChooseImport { .. } | FileRequest::ChooseExport { .. }
+    ) {
+        Some(page_resources::activity(&window, &page)?)
+    } else {
+        None
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        let mut files = state
-            .0
-            .lock()
-            .map_err(|_| Error::new("storage_unavailable"))?;
-        match request {
-            FileRequest::ChooseImport { locale } => {
-                let path = rfd::FileDialog::new()
+        // 对话框等待用户时不占用文件表；返回后重新核验页面仍然存在。
+        let (path, purpose) = match request {
+            FileRequest::ChooseImport { locale } => (
+                rfd::FileDialog::new()
+                    .set_parent(&window)
                     .set_title(locale.text(
                         "选择题库、文档或备份",
                         "Open a question bank, document, or backup",
                     ))
-                    .pick_file();
-                match path {
-                    Some(path) => Ok(serde_json::to_value(
-                        files.authorize(&path, FilePurpose::Import)?,
-                    )?),
-                    None => Ok(Value::Null),
-                }
-            }
+                    .pick_file(),
+                FilePurpose::Import,
+            ),
             FileRequest::ChooseExport { name, locale } => {
                 if name.is_empty()
                     || name.len() > 180
@@ -447,35 +497,45 @@ pub async fn local_file(
                 {
                     return Err(Error::new("invalid_input"));
                 }
-                let path = rfd::FileDialog::new()
-                    .set_title(locale.text("保存导出文件", "Save exported file"))
-                    .set_file_name(name)
-                    .save_file();
-                match path {
-                    Some(path) => Ok(serde_json::to_value(
-                        files.authorize(&path, FilePurpose::Export)?,
-                    )?),
-                    None => Ok(Value::Null),
-                }
+                (
+                    rfd::FileDialog::new()
+                        .set_parent(&window)
+                        .set_title(locale.text("保存导出文件", "Save exported file"))
+                        .set_file_name(name)
+                        .save_file(),
+                    FilePurpose::Export,
+                )
             }
-            FileRequest::Read { token, offset } => Ok(json!(files.read(&token, offset)?)),
+            FileRequest::Read { token, offset } => {
+                return page.files(|files| Ok(json!(files.read(&token, offset)?)))
+            }
             FileRequest::Append {
                 token,
                 offset,
                 bytes,
             } => {
-                files.append(&token, offset, &bytes)?;
-                Ok(Value::Null)
+                return page.files(|files| {
+                    files.append(&token, offset, &bytes)?;
+                    Ok(Value::Null)
+                })
             }
             FileRequest::Finish { token, size } => {
-                files.finish(&token, size)?;
-                Ok(Value::Null)
+                return page.files(|files| {
+                    files.finish(&token, size)?;
+                    Ok(Value::Null)
+                })
             }
             FileRequest::Release { token } => {
-                files.release(&token)?;
-                Ok(Value::Null)
+                return page.files(|files| {
+                    files.release(&token)?;
+                    Ok(Value::Null)
+                })
             }
-        }
+        };
+        page.files(|files| match path {
+            Some(path) => Ok(serde_json::to_value(files.authorize(&path, purpose)?)?),
+            None => Ok(Value::Null),
+        })
     })
     .await
     .map_err(|_| Error::new("storage_unavailable"))?
@@ -486,7 +546,8 @@ mod authorization_tests {
     use super::*;
 
     fn check(label: &str, source: &str) -> Result<()> {
-        authorize_source(label, &url::Url::parse(source).unwrap())
+        let registered = matches!(label, "main" | "quiz-registered");
+        authorize_source(registered, &url::Url::parse(source).unwrap())
     }
 
     #[test]
@@ -512,12 +573,13 @@ mod authorization_tests {
             "https://tauri.localhost/",
         ] {
             assert!(check("main", source).is_ok(), "{source}");
+            assert!(check("quiz-registered", source).is_ok(), "{source}");
         }
     }
 
     #[test]
     fn other_windows_cannot_call_native_commands() {
-        for label in ["", "secondary", "MAIN"] {
+        for label in ["", "secondary", "MAIN", "quiz-unregistered"] {
             for source in [
                 "tauri://localhost/",
                 "http://tauri.localhost/",

@@ -72,6 +72,7 @@
         const scopeFellBack = before.type === scope.groupType && after.type === scope.bankType;
 
         await storage.save();
+        storage.formSaved?.();
         if (groupInput) {
           groupInput.dataset.lastBankIdV58 = '';
         }

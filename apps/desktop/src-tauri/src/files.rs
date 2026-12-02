@@ -38,12 +38,16 @@ struct AuthorizedFile {
     size: u64,
     digest: Sha256,
 }
-// 授权表只属于主窗口的本次进程；文件句柄避免读取期间路径替换改变数据来源。
+// 授权表只属于发起选择的页面会话；文件句柄避免读取期间路径替换改变数据来源。
 #[derive(Default)]
 pub struct Files {
     grants: HashMap<String, AuthorizedFile>,
 }
 impl Files {
+    pub(crate) fn busy(&mut self) -> Result<bool> {
+        self.prune()?;
+        Ok(!self.grants.is_empty())
+    }
     pub fn reset(&mut self) -> Result<()> {
         let tokens: Vec<_> = self.grants.keys().cloned().collect();
         for token in tokens {

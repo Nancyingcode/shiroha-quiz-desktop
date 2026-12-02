@@ -356,6 +356,24 @@
     // 此页面仅记住亲自保存或恢复的修订；成功入库后只能清理同一修订。
     let owned = null;
     let busy = false;
+    // 入库后允许保留预览供继续操作。仅给仍在页面中的题目数组保留对照，替换预览后可回收。
+    const committed = new WeakMap();
+    const rawInputs = ['import-text', 'dual-question-text', 'dual-answer-text'];
+    function editContent() {
+      return JSON.stringify([draft.questions, ...rawInputs.map((id) => $(`#${id}`)?.value || '')]);
+    }
+
+    function markCommitted() {
+      if (globalThis.ShirohaDesktopHost) { committed.set(draft.questions, editContent()); }
+    }
+
+    // 文件读取也可能直接填充文本框，关闭和恢复均从该窗口的实际内容判断。
+    function hasPending() {
+      if (!draft.questions.length && !rawInputs.some((id) => $(`#${id}`)?.value?.trim())) { return false; }
+
+      return !committed.has(draft.questions) || committed.get(draft.questions) !== editContent();
+    }
+
     function status(message) {
       const el = $('#import-draft-status');if (el) { el.textContent = message; }
     }
@@ -537,6 +555,7 @@
 
     // 成功入库后只清理本页拥有且内容一致的草稿。
     async function imported() {
+      markCommitted();
       if (!owned) { return; }
 
       try {
@@ -553,7 +572,7 @@
       owned = null;
     }
 
-    return { save, restore, remove, imported, clearForReset };
+    return { save, restore, remove, imported, clearForReset, markCommitted, hasPending };
   }
 
   globalThis.ShirohaImportPreview = Object.freeze({ create, createStore, createPersistence });

@@ -81,7 +81,10 @@
     // 调用方须已进入共享事务，确保替换、升级和保存失败时一起回滚。
     async function applyNormalized(normalized, mode) {
       if (mode === 'overwrite') {
-        await prepareOverwrite();
+        if (!storage.replace) {
+          await prepareOverwrite();
+        }
+
         const settings = state.settings && typeof state.settings === 'object' ? state.settings : {};
         Object.assign(state, replacementFields(normalized, settings, schemaVersion, normalizeGroup));
       } else {
@@ -90,7 +93,11 @@
 
       upgrade();
       ensureDefaultBank();
-      await save();
+      if (mode === 'overwrite' && storage.replace) {
+        await storage.replace();
+      } else {
+        await save(undefined, true);
+      }
     }
 
     function assertAvailableImages(unresolvedImageCount) {

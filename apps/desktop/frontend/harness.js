@@ -714,7 +714,8 @@
       const hasActiveWork = active.size > 0 || pendingMutations > 0;
       const isSelectingRoute = selectingAdapter || selectingModel;
       const isHarnessBusy = operationBusy() || hasActiveWork || isSelectingRoute;
-      const result = { ...current, busy: isHarnessBusy };
+      const pageBusy = !!current.pageBusy || hasActiveWork || isSelectingRoute || loginInProgress || !!preparation;
+      const result = { ...current, busy: isHarnessBusy, pageBusy };
       if (settingsLoading) { return { ...result, mode: 'harness', ready: false, readiness: 'checking', reason: text('ai.loading', '正在读取 AI 设置…') }; }
       if (settingsFailure) { return { ...result, mode: 'harness', ready: false, readiness: 'error', readinessRetryable: true, reason: current.reason || settingsFailure }; }
       if (current.mode === 'harness' && current.adapter === 'codex' && authorizationBlock) {

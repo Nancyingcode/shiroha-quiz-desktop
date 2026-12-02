@@ -126,6 +126,77 @@
     nextFocus?.focus({ preventScroll: true });
   }
 
+  // 列表按钮的 data 属性标识操作与实体；重排后仍应聚焦原题或原记录。
+  function listControl(view, focused) {
+    if (!view.contains(focused)) {
+      return null;
+    }
+
+    if (focused.id) {
+      return () => document.getElementById(focused.id);
+    }
+
+    const list = focused.closest('#bank-list,#bank-preview,#wrongbook-list,#favorites-list-v596,#records-list,#recent-training,.list-pagination');
+    const action = focused.getAttributeNames().find((key) => key.startsWith('data-') && !key.startsWith('data-i18n'));
+    if (!list || !action) {
+      return null;
+    }
+
+    const value = globalThis.CSS.escape(focused.getAttribute(action));
+    return () => {
+      const matches = list.querySelectorAll(`${focused.localName}[${action}="${value}"]`);
+      return [...matches].find((element) => element.getClientRects().length) || matches[0];
+    };
+  }
+
+  // 只在桌面后台刷新期间记录可见视图，用户的翻页和导航仍沿用各自的滚动行为。
+  async function preserveViewPosition(render) {
+    const view = document.querySelector('.view.active');
+    if (!view) {
+      return render();
+    }
+
+    const focused = document.activeElement;
+    const replacement = listControl(view, focused);
+    const expanded = focused.closest('details')?.open;
+    const scrollers = [document.scrollingElement, view.closest('.main'), ...view.querySelectorAll('.table-wrap')];
+    const positions = scrollers.filter(Boolean).map((node) => ({ node, top: node.scrollTop, left: node.scrollLeft }));
+    const input = new AbortController();
+    let interrupted = false;
+    const interrupt = () => {
+      interrupted = true;
+    };
+
+    for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown']) {
+      document.addEventListener(type, interrupt, { capture: true, passive: true, signal: input.signal });
+    }
+
+    try {
+      await render();
+      // 等候正文期间，用户可能已滚动、移焦或切换页面。
+      if (!interrupted && view.classList.contains('active')) {
+        const current = document.activeElement;
+        const target = replacement?.();
+        if (current === document.body) {
+          const disclosure = target?.closest('details');
+          if (expanded && disclosure) {
+            disclosure.open = true;
+          }
+
+          target?.focus({ preventScroll: true });
+        }
+
+        if (current === document.body || current === focused || current === target) {
+          for (const { node, left, top } of positions) {
+            node.scrollTo({ left, top, behavior: 'instant' });
+          }
+        }
+      }
+    } finally {
+      input.abort();
+    }
+  }
+
   // 分页只在当前文档存活；各列表独立选择条数，切库或恢复时可以单独重置页码。
   function create() {
     const entries = new Map();
@@ -239,6 +310,7 @@
       resetAfterRestore,
       goToItem,
       restoreFocus,
+      preserveViewPosition,
       cancelPendingScrolls,
     };
   }

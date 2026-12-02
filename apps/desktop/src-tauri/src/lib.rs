@@ -46,9 +46,16 @@ mod harness_proxy;
 mod harness_runtime;
 pub mod media;
 pub mod network;
+pub mod page_resources;
 pub mod paths;
 pub mod service_config;
 pub mod services;
 pub mod storage;
 pub mod tasks;
+#[cfg(windows)]
+pub mod window_host;
+mod window_restore;
 pub mod window_state;
+pub mod window_sync;
+#[cfg(windows)]
+mod windows_identity;

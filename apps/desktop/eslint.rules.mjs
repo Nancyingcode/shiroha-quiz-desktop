@@ -374,7 +374,7 @@ export function createConfig({ desktop = false, debt = false, semanticOnly = fal
       },
     },
     {
-      files: [relative('apps/desktop/frontend/bridge.js')],
+      files: ['apps/desktop/frontend/bridge.js', 'apps/desktop/frontend/window-sync.js'].map(relative),
       languageOptions: { sourceType: 'module' },
     },
     {

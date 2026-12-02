@@ -1,8 +1,8 @@
 use crate::{
-    commands::authorize,
     credentials::{Credentials, SecretInput},
     error::{Error, Result},
     network::{DavOperation, Network, OutboundPolicy, Response},
+    page_resources::{self, Page},
     service_config::{Service, ServiceConfig},
 };
 use serde::Deserialize;
@@ -20,7 +20,8 @@ pub struct Services {
     vault: Mutex<Result<Credentials>>,
     coordination: Mutex<()>,
     network: Network,
-    running: Mutex<HashMap<String, watch::Sender<bool>>>,
+    running: Mutex<HashMap<(String, String), watch::Sender<bool>>>,
+    pending_owners: Mutex<HashMap<String, String>>,
 }
 impl Services {
     pub fn open(root: &Path) -> Result<Self> {
@@ -70,6 +71,7 @@ impl Services {
             coordination: Mutex::new(()),
             network: Network::new(policy)?,
             running: Mutex::new(HashMap::new()),
+            pending_owners: Mutex::default(),
         })
     }
     fn with_vault<T>(&self, action: impl FnOnce(&mut Credentials) -> Result<T>) -> Result<T> {
@@ -124,6 +126,120 @@ impl Services {
         }
         Ok(())
     }
+    fn cancel_page(&self, owner: &str) -> Result<()> {
+        let requests = self
+            .running
+            .lock()
+            .map_err(|_| Error::new("network_unavailable"))?;
+        for ((page, _), sender) in requests.iter() {
+            if page == owner {
+                let _ = sender.send(true);
+            }
+        }
+        Ok(())
+    }
+    fn release_credential(&self, id: &str) -> Result<()> {
+        self.pending_owners
+            .lock()
+            .map_err(|_| Error::new("credential_unavailable"))?
+            .remove(id);
+        Ok(())
+    }
+    pub(crate) fn retire_page(&self, page: &Page) -> Result<()> {
+        self.cancel_page(page.id())?;
+        self.pending_owners
+            .lock()
+            .map_err(|_| Error::new("credential_unavailable"))?
+            .retain(|_, owner| owner != page.id());
+        Ok(())
+    }
+    // 新窗口不能回滚仍在其他窗口提交的设置。进程中无所有者的旧日志按原回执恢复。
+    pub(crate) async fn reconcile(
+        self: &Arc<Self>,
+        data: crate::commands::LocalData,
+    ) -> Result<()> {
+        if self.with_vault(|vault| Ok(vault.pending()?.is_empty()))? {
+            return Ok(());
+        }
+        let service = self.clone();
+        crate::commands::run(data, move |store| {
+            let _guard = service
+                .coordination
+                .lock()
+                .map_err(|_| Error::new("network_unavailable"))?;
+            let owners = service
+                .pending_owners
+                .lock()
+                .map_err(|_| Error::new("credential_unavailable"))?;
+            service.with_vault(|vault| {
+                for (id, phase) in vault.pending()? {
+                    if owners.contains_key(&id) {
+                        continue;
+                    }
+                    if phase == "committed"
+                        || store.operation(&format!("credential-{id}"))?.is_some()
+                    {
+                        vault.commit(&id)?;
+                    } else {
+                        vault.rollback(&id)?;
+                    }
+                }
+                Ok(())
+            })
+        })
+        .await
+    }
+    // 在同一存储锁内核实配置回执，丢失写入回包也不会撤销已经生效的凭据。
+    async fn settle(
+        self: &Arc<Self>,
+        data: crate::commands::LocalData,
+        page: Arc<Page>,
+        id: String,
+        commit: bool,
+    ) -> Result<Value> {
+        page.require_credential(&id)?;
+        let services = self.clone();
+        crate::commands::run(data, move |store| {
+            page.with_live(|| {
+                let stored = store.operation(&format!("credential-{id}"))?.is_some();
+                if stored != commit {
+                    return Err(Error::new(if stored {
+                        "credential_committed"
+                    } else {
+                        "configuration_not_committed"
+                    }));
+                }
+                services.with_vault(|vault| {
+                    if commit {
+                        vault.commit(&id)
+                    } else {
+                        vault.rollback(&id)
+                    }
+                })?;
+                services.release_credential(&id)?;
+                Ok(if commit {
+                    json!({"state":"committed"})
+                } else {
+                    Value::Null
+                })
+            })
+        })
+        .await
+    }
+    pub(crate) fn busy_for(&self, page: &Page) -> Result<bool> {
+        Ok(self
+            .running
+            .lock()
+            .map_err(|_| Error::new("network_unavailable"))?
+            .keys()
+            .any(|(owner, _)| owner == page.id())
+            || self
+                .pending_owners
+                .lock()
+                .map_err(|_| Error::new("credential_unavailable"))?
+                .values()
+                .any(|owner| owner == page.id()))
+    }
     pub fn busy(&self) -> bool {
         self.running
             .lock()
@@ -169,13 +285,22 @@ fn name(service: Service) -> &'static str {
 
 #[tauri::command]
 pub async fn service_credential(
+    page_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<Services>>,
     data: tauri::State<'_, crate::commands::LocalData>,
     harness: tauri::State<'_, Arc<crate::harness::Harness>>,
     request: CredentialCommand,
 ) -> Result<Value> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = if matches!(
+        request,
+        CredentialCommand::Stage { .. } | CredentialCommand::Migrate { .. }
+    ) {
+        Some(page_resources::activity(&window, &page)?)
+    } else {
+        None
+    };
     if let CredentialCommand::Migrate {
         config, remember, ..
     } = &request
@@ -222,51 +347,28 @@ pub async fn service_credential(
         })
         .await?;
     }
-    if matches!(request, CredentialCommand::Reconcile) {
-        let pending = state.with_vault(|vault| vault.pending())?;
-        for (id, phase) in pending {
-            let operation = format!("credential-{id}");
-            let committed = crate::commands::run(data.inner().clone(), move |store| {
-                Ok(store.operation(&operation)?.is_some())
-            })
-            .await?;
-            state.with_vault(|vault| {
-                if committed || phase == "committed" {
-                    vault.commit(&id)
-                } else {
-                    vault.rollback(&id)
-                }
-            })?;
-        }
-        return Ok(Value::Null);
-    }
-    if let CredentialCommand::Commit { id } = &request {
-        let operation = format!("credential-{id}");
-        if !crate::commands::run(data.inner().clone(), move |store| {
-            Ok(store.operation(&operation)?.is_some())
-        })
-        .await?
-        {
-            return Err(Error::new("configuration_not_committed"));
-        }
-    }
     match request {
         CredentialCommand::CancelAll => {
-            state.cancel_all()?;
+            state.cancel_page(page.id())?;
             Ok(Value::Null)
         }
-        CredentialCommand::Reconcile => Ok(Value::Null),
+        CredentialCommand::Reconcile => {
+            state.reconcile(data.inner().clone()).await?;
+            Ok(Value::Null)
+        }
         CredentialCommand::Cancel { request_id } => {
             let requests = state
                 .running
                 .lock()
                 .map_err(|_| Error::new("network_unavailable"))?;
             let accepted = requests
-                .get(&request_id)
+                .get(&(page.id().into(), request_id))
                 .is_some_and(|sender| sender.send(true).is_ok());
             Ok(json!({"accepted":accepted}))
         }
         CredentialCommand::Invalidate => {
+            let _coordination = crate::window_sync::begin(&window).await?;
+            page.with_live(|| Ok(()))?;
             let execution = harness.inner().clone();
             let services = state.inner().clone();
             // 覆盖导入通过现有凭据失效入口撤销授权；界面在整个数据事务期间保持冻结。
@@ -287,14 +389,23 @@ pub async fn service_credential(
             input,
             remember,
         } => {
-            let _guard = state
-                .coordination
-                .lock()
-                .map_err(|_| Error::new("network_unavailable"))?;
-            state.cancel_all()?;
             let config = config.normalize()?;
-            let id = state.with_vault(|vault| {
-                vault.stage(name(config.service), &config.binding(), input, remember)
+            let id = page.with_live(|| {
+                let _guard = state
+                    .coordination
+                    .lock()
+                    .map_err(|_| Error::new("network_unavailable"))?;
+                state.cancel_all()?;
+                let id = state.with_vault(|vault| {
+                    vault.stage(name(config.service), &config.binding(), input, remember)
+                })?;
+                state
+                    .pending_owners
+                    .lock()
+                    .map_err(|_| Error::new("credential_unavailable"))?
+                    .insert(id.clone(), page.id().into());
+                page.claim_credential(&id)?;
+                Ok(id)
             })?;
             Ok(json!({"id":id}))
         }
@@ -316,12 +427,10 @@ pub async fn service_credential(
             Ok(json!({"state":status}))
         }
         CredentialCommand::Commit { id } => {
-            state.with_vault(|vault| vault.commit(&id))?;
-            Ok(json!({"state":"committed"}))
+            state.settle(data.inner().clone(), page, id, true).await
         }
         CredentialCommand::Rollback { id } => {
-            state.with_vault(|vault| vault.rollback(&id))?;
-            Ok(Value::Null)
+            state.settle(data.inner().clone(), page, id, false).await
         }
     }
 }
@@ -335,6 +444,7 @@ pub enum NetworkCommand {
 
 #[tauri::command]
 pub async fn service_request(
+    page_id: String,
     window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<Services>>,
     request_id: String,
@@ -342,12 +452,14 @@ pub async fn service_request(
     secret: Option<String>,
     request: NetworkCommand,
 ) -> Result<Response> {
-    authorize(&window)?;
+    let page = page_resources::current(&window, &page_id)?;
+    let _activity = page_resources::activity(&window, &page)?;
     if request_id.is_empty() || request_id.len() > 128 {
         return Err(Error::new("invalid_input"));
     }
     let config = config.normalize()?;
-    let (secret, mut cancellation) = {
+    let request_key = (page.id().to_owned(), request_id);
+    let (secret, mut cancellation) = page.with_live(|| {
         let _guard = state
             .coordination
             .lock()
@@ -369,13 +481,13 @@ pub async fn service_request(
                 .running
                 .lock()
                 .map_err(|_| Error::new("network_unavailable"))?;
-            if requests.contains_key(&request_id) {
+            if requests.contains_key(&request_key) {
                 return Err(Error::new("duplicate_operation"));
             }
-            requests.insert(request_id.clone(), sender);
+            requests.insert(request_key.clone(), sender);
         }
-        (secret, cancellation)
-    };
+        Ok((secret, cancellation))
+    })?;
     let uploading = matches!(
         &request,
         NetworkCommand::Webdav {
@@ -395,7 +507,7 @@ pub async fn service_request(
         .running
         .lock()
         .map_err(|_| Error::new("network_unavailable"))?
-        .remove(&request_id);
+        .remove(&request_key);
     if *cancellation.borrow() {
         Err(Error::new(if uploading {
             "result_unknown"
@@ -404,5 +516,44 @@ pub async fn service_request(
         }))
     } else {
         result
+    }
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    #[test]
+    fn cancelling_and_retiring_pages_preserves_other_network_requests_and_staged_credentials() {
+        let pages = crate::page_resources::Pages::default();
+        let a = pages.for_window("one").unwrap();
+        let b = pages.for_window("two").unwrap();
+        let root =
+            std::env::temp_dir().join(format!("shiroha-network-pages-{}", uuid::Uuid::new_v4()));
+        let service = Services::open(&root).unwrap();
+        let (send_a, recv_a) = watch::channel(false);
+        let (send_b, recv_b) = watch::channel(false);
+        {
+            let mut requests = service.running.lock().unwrap();
+            requests.insert((a.id().into(), "same-request".into()), send_a);
+            requests.insert((b.id().into(), "same-request".into()), send_b);
+        }
+        service
+            .pending_owners
+            .lock()
+            .unwrap()
+            .insert("staged".into(), a.id().into());
+        service.retire_page(&b).unwrap();
+        assert!(!*recv_a.borrow());
+        assert!(*recv_b.borrow());
+        assert_eq!(service.pending_owners.lock().unwrap()["staged"], a.id());
+        service.retire_page(&a).unwrap();
+        assert!(*recv_a.borrow());
+        assert!(service.pending_owners.lock().unwrap().is_empty());
+        drop(service);
+        for file in std::fs::read_dir(&root).unwrap() {
+            std::fs::remove_file(file.unwrap().path()).unwrap();
+        }
+        std::fs::remove_dir(root).unwrap();
     }
 }

@@ -236,18 +236,28 @@
       }
     }
 
-    function fullBackupText() {
-      return JSON.stringify(backupData.buildBackupPayloadV23(state, state.banks || [], 'all_data', true), null, 2);
+    // 从同一修订构造整个导出，即使另一窗口在写文件期间保存题目也能保持一致。
+    async function exportSnapshot() {
+      if (reads.snapshot) {
+        return reads.snapshot();
+      }
+
+      return await reads.all() ? state : null;
+    }
+
+    function fullBackupText(snapshot) {
+      return JSON.stringify(backupData.buildBackupPayloadV23(snapshot, snapshot.banks || [], 'all_data', true), null, 2);
     }
 
     // 完整读取题库及学习数据后导出 Web 备份，失败时保留数据与设置。
     async function exportAllBackup() {
       try {
-        if (!await reads.all()) {
+        const snapshot = await exportSnapshot();
+        if (!snapshot) {
           return;
         }
 
-        await downloadJson(`shiroha-quiz-all-data-${today()}.json`, fullBackupText());
+        await downloadJson(`shiroha-quiz-all-data-${today()}.json`, fullBackupText(snapshot));
         toast('已生成全部数据备份。手机端若未弹出下载，可复制文本框内容。', 'ok');
       } catch (error) {
         return reportError(error);
@@ -256,8 +266,10 @@
 
     // 完整加载后生成原生兼容 ZIP，确保备份含试题、学习记录和相关资源。
     async function exportNativeCompatibleBackupZip() {
+      let snapshot;
       try {
-        if (!await reads.all()) {
+        snapshot = await exportSnapshot();
+        if (!snapshot) {
           return;
         }
       } catch (error) {
@@ -265,7 +277,7 @@
       }
 
       try {
-        const result = backupData.buildNativeCompatibleBackupZipV611(state);
+        const result = backupData.buildNativeCompatibleBackupZipV611(snapshot);
         setPreview(JSON.stringify(result.payload, null, 2));
         await download(`shiroha-quiz-native-backup-${today()}.zip`, result.blob);
         const assets = result.assetCount ? `已外置 ${result.assetCount} 张图片。` : '当前没有需要外置的图片。';
@@ -278,11 +290,12 @@
 
     // 复制完整备份前载入题库正文，避免导出的桌面备份只有摘要。
     async function copyAllBackupJson() {
-      if (!await reads.all()) {
+      const snapshot = await exportSnapshot();
+      if (!snapshot) {
         return;
       }
 
-      const text = fullBackupText();
+      const text = fullBackupText(snapshot);
       setPreview(text);
       await copy(text, '已复制全部数据备份文本。');
     }

@@ -109,9 +109,9 @@
     function addWrongOnExam(item, isWrong, chosen) {
       const q = examQuestionV113(item); const bid = practiceItemBankIdV8916(item);
       if (isWrong) {
-        addWrong(q.id, bid, chosen);
+        addWrong(q.id, bid, chosen, item.answerActionId);
       } else {
-        markRight(q.id, bid);
+        markRight(q.id, bid, chosen, item.answerActionId);
       }
     }
 
@@ -163,6 +163,11 @@
       }
 
       globalThis.clearInterval(examSession.current.timer);
+      selected.recordId = makeId('rec', 'exam');
+      selected.items = selected.items.map((item, index) => ({
+        ...structuredClone(item), answerActionId: `${selected.recordId}-${index}`,
+      }));
+
       examSession.current = selected;
       examSession.current.reviewItems = trainingSessionItems(examSession.current.items);
       const min = Number($('#exam-minutes').value) || 0;
@@ -416,7 +421,7 @@
         const groupMode = examSession.current.scopeType === 'GROUP';
         const firstItem = examSession.current.items[0] || null;
         const rec = {
-          id: makeId('rec', 'exam'),
+          id: examSession.current.recordId,
           name: examSession.current.name || '模拟考试',
           mode: '考试',
           bankId: groupMode ? '' : (practiceItemBankIdV8916(firstItem) || activeBank().id),

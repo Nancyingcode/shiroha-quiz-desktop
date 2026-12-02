@@ -485,7 +485,7 @@
         const total = practiceSession.current.answered;
         const groupMode = practiceSession.current.scopeType === 'GROUP';
         const rec = {
-          id: makeId('rec', 'practice'),
+          id: practiceSession.current.recordId,
           mode: '练习',
           bankId: groupMode ? '' : (practiceSession.current.items[0]?.bankId || activeBank().id),
           bankName: groupMode ? (practiceSession.current.scopeName || '分组练习') : (practiceSession.current.items[0]?.bankName || activeBank().name),
@@ -527,8 +527,12 @@
 
     // 从选题结果建立独立轮次，保留原选题范围和稳定的续练索引。
     function createPracticeRound(selection, scope, source, type, order) {
+      const recordId = makeId('rec', 'practice');
       return {
-        items: selection.items,
+        recordId,
+        items: selection.items.map((item, index) => ({
+          ...structuredClone(item), answerActionId: `${recordId}-${index}`,
+        })),
         idx: 0,
         answered: 0,
         correct: 0,
@@ -1294,11 +1298,11 @@
       if (ok) {
         // eslint-disable-next-line no-plusplus -- 轮次状态可由调用方替换，保留字符串和 BigInt 的转换；限定字段类型后移除此例外。
         practiceSession.current.correct++;
-        markRight(q.id, bid);
+        markRight(q.id, bid, chosen, item.answerActionId);
       } else {
         // eslint-disable-next-line no-plusplus -- 轮次状态可由调用方替换，保留字符串和 BigInt 的转换；限定字段类型后移除此例外。
         practiceSession.current.wrong++;
-        addWrong(q.id, bid, chosen);
+        addWrong(q.id, bid, chosen, item.answerActionId);
       }
 
       setPracticeAnswerStateV26(key, { chosen: [...chosen], answered: true, revealed: false, correct: !!ok, answeredAt: now() });

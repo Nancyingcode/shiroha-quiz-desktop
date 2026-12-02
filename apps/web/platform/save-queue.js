@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   /** 创建页内队列，串行使用写入时最新的存储修订号。
-   * @param {{write(snapshot: import('./contracts').Snapshot, id: string, revision: number): Promise<{revision:number}>, revision():number}} storage
+   * @param {Pick<import('./runtime').BrowserStorage,'write'|'revision'|'prepareWrite'>} storage
    */
   function create(storage) {
     // 队列归当前页面所有；失败阻断后继提交，只有用户显式重试才恢复。
@@ -14,16 +14,15 @@
     const prefix = Date.now().toString(36) + Math.random().toString(36).slice(2);
 
     /** 每项写入在队首检查阻断状态，首个失败会阻止后继项继续提交。
-     * @param {import('./contracts').Snapshot} snapshot
-     * @param {string} id
+     * @param {()=>Promise<{revision:number}>} submit
      */
-    async function writeSnapshot(snapshot, id) {
+    async function writeSnapshot(submit) {
       if (blocked) {
         throw new Error('前一次保存失败，请先重试。');
       }
 
       try {
-        await storage.write(snapshot, id, storage.revision());
+        await submit();
       } catch (error) {
         blocked = true;
         throw error;
@@ -34,12 +33,25 @@
       /** 在入队时复制快照，之后的界面编辑不会混入这次保存。
        * @param {import('./contracts').Snapshot} snapshot
        * @param {string} [operationId]
+       * @param {readonly import('./runtime').AnswerAction[]} [answers]
+       * @param {boolean} [strictRevision]
        */
-      save(snapshot, operationId) {
+      async save(snapshot, operationId, answers, strictRevision) {
         const frozen = structuredClone(snapshot);
         const id = operationId || `${prefix}-${(sequence += 1)}`;
+        let submit = () => storage.write(frozen, id, storage.revision());
+
+        try {
+          submit = storage.prepareWrite?.(frozen, id, answers, strictRevision) || submit;
+        } catch (error) {
+          // 入队检查失败同样按顺序阻断后继操作，保留此前正在提交的回执。
+          submit = async () => {
+            throw error;
+          };
+        }
+
         pending += 1;
-        const next = tail.then(() => writeSnapshot(frozen, id)).finally(() => {
+        const next = tail.then(() => writeSnapshot(submit)).finally(() => {
           pending -= 1;
         });
         tail = next.catch(() => {});

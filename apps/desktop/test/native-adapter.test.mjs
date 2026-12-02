@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-/** @param {object} scope @returns {{storage:{initialize():Promise<{state:string,error?:Error & {code?:string}}>,write(data:unknown,id:string,revision:number):Promise<unknown>,revision():number,getOperation(id:string):Promise<{revision:number}>}}} */
+/** @param {object} scope @returns {{storage:{initialize():Promise<{state:string,error?:Error & {code?:string}}>,read():Promise<unknown>,write(data:unknown,id:string,revision:number):Promise<unknown>,revision():number,getOperation(id:string):Promise<{revision:number}>}}} */
 function platform(scope) {
   return vm.runInNewContext('ShirohaPlatform', scope);
 }
@@ -135,6 +135,36 @@ test('desktop storage fails closed without the native bridge and never writes br
   await assert.rejects(platform(scope).storage.write({}, 'one', 0));
 });
 
+test('普通空保存不推进修订，只有已暂存的凭据变更需要持久回执', async () => {
+  const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
+  const snapshot = { schemaVersion: 1, banks: [], records: [], wrongBook: {}, favorites: {}, settings: {}, crossPlatformMeta: {}, activeBankId: '' };
+  const scope = {
+    ShirohaDesktopHost: {
+      invoke: async (/** @type {string} */ command, /** @type {{operationId?:string, changes?:unknown}} */ args) => {
+        if (command === 'local_initialize') { return { revision: 4, generation: 'g', hasData: true }; }
+        if (command === 'local_query') { return { revision: 4, generation: 'g', snapshot }; }
+        if (command === 'local_commit' && args.operationId === 'credential-staged') {
+          assert.deepEqual(structuredClone(args.changes), [{ kind: 'strict_revision' }]);
+          return { revision: 5 };
+        }
+        throw new Error('unexpected write');
+      },
+    },
+    ShirohaBrowser: {},
+    ShirohaBrowserCredentials: {},
+    ShirohaSaveQueue: { create: () => ({}) },
+    structuredClone: globalThis.structuredClone,
+  };
+  vm.runInNewContext(source, scope);
+  const { storage } = platform(scope);
+  await storage.initialize();
+  const view = await storage.read();
+  await storage.write(view, 'noop', 4);
+  assert.equal(storage.revision(), 4);
+  await storage.write(view, 'credential-staged', 4);
+  assert.equal(storage.revision(), 5);
+});
+
 test('native revisions and durable operation receipts drive the existing save queue', async () => {
   const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
   /** @type {Array<[string, unknown]>} */ const calls = [];
@@ -210,6 +240,42 @@ test('a lost commit reply is resolved by its durable operation receipt', async (
   await platform(scope).storage.write({ schemaVersion: 1, banks: [], records: [] }, 'lost', 0);
   assert.equal(platform(scope).storage.revision(), 1);
 });
+
+for (const method of /** @type {const} */ (['replaceSnapshot', 'restoreSnapshot'])) {
+  test(`${method} 回包丢失时只重放原请求，收到明确冲突后停止`, async () => {
+    const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
+    /** @type {unknown[]} */ const calls = [];
+    let refuse = false;
+    const scope = {
+      ShirohaDesktopHost: {
+        invoke: async (/** @type {string} */ command, /** @type {unknown} */ args) => {
+          if (command === 'local_initialize') { return { revision: 1, generation: 'old', hasData: true }; }
+          calls.push(structuredClone(args));
+          if (refuse) { throw { code: 'restore_window_busy' }; }
+          if (calls.length === 1) { throw new Error('lost reply'); }
+          return { revision: 2, generation: 'new' };
+        },
+      },
+      ShirohaBrowser: {},
+      ShirohaBrowserCredentials: {},
+      ShirohaSaveQueue: { create: () => ({}) },
+      localStorage: { getItem: () => null },
+      structuredClone,
+      crypto: globalThis.crypto,
+    };
+    vm.runInNewContext(source, scope);
+    const { storage } = vm.runInNewContext('ShirohaPlatform', scope);
+    await storage.initialize();
+    const restore = () => storage[method](method === 'restoreSnapshot' ? 'checkpoint' : { banks: [], records: [] });
+    await restore();
+    assert.equal(storage.revision(), 2);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0], calls[1]);
+    refuse = true;
+    await assert.rejects(restore(), { code: 'restore_window_busy' });
+    assert.equal(calls.length, 3);
+  });
+}
 
 test('lazy metadata writes preserve unread questions and failed edits restore the read baseline', async () => {
   const source = await readFile(new URL('../frontend/adapter.js', import.meta.url), 'utf8');
@@ -293,6 +359,9 @@ for (const collection of ['questions', 'records']) {
     assert.equal(calls.includes('local_commit'), false);
     assert.equal(storage.revision(), 1);
     await storage.write(/** @type {import('../../web/platform/contracts.d.ts').Snapshot} */ (index), 'retry', 1);
+    assert.equal(storage.revision(), 1);
+    assert.equal(calls.filter((command) => command === 'local_commit').length, 0);
+    await storage.write(/** @type {import('../../web/platform/contracts.d.ts').Snapshot} */ ({ ...index, activeBankId: 'next' }), 'changed', 1);
     assert.equal(storage.revision(), 2);
     assert.equal(calls.filter((command) => command === 'local_commit').length, 1);
   });
@@ -323,7 +392,7 @@ for (const collection of ['questions', 'records']) {
           if (args?.query?.kind === 'restore') {
             assert.equal(args.query.expected_revision, 1);
             nativeRevision = 2;
-            return { revision: nativeRevision };
+            return { revision: nativeRevision, generation: 'restored' };
           }
           if (args?.query?.kind === 'details') {
             if (args.query.revision === 1) {
@@ -401,7 +470,7 @@ test('恢复修订后拒绝迟到的完整数据读取并允许重新读取', as
       invoke: async (/** @type {string} */ command, /** @type {{query?:{kind:string,revision?:number}}} */ args) => {
         if (command === 'local_initialize') { return { revision: nativeRevision, hasData: true }; }
         if (args?.query?.kind === 'summary') { return { revision: nativeRevision, snapshot: globalThis.structuredClone(index) }; }
-        if (args?.query?.kind === 'restore') { nativeRevision = 2; return { revision: nativeRevision }; }
+        if (args?.query?.kind === 'restore') { nativeRevision = 2; return { revision: nativeRevision, generation: 'restored' }; }
         if (args?.query?.kind === 'hydrate') {
           if (args.query.revision === 1) {
             oldHydrates += 1;
@@ -510,7 +579,7 @@ test('desktop save uses linear question identity work for a single favorite chan
     measurements.push({ size, ...counts });
     assert.deepEqual(globalThis.structuredClone(receipt), { revision: 2 });
     const commit = calls.find((call) => call.command === 'local_commit');assert(commit);
-    assert.deepEqual(JSON.parse(JSON.stringify(commit.args)), { changes: [{ kind: 'put_header', header: { schemaVersion: 1, settings: {}, wrongBook: {}, favorites: { bank: ['q-0'] }, crossPlatformMeta: {}, activeBankId: 'bank' } }], operationId: `favorite-${size}`, expectedRevision: 1 });
+    assert.deepEqual(JSON.parse(JSON.stringify(commit.args)), { changes: [{ kind: 'set_favorite', bank_id: 'bank', question_id: 'q-0', enabled: true, metadata: null }], operationId: `favorite-${size}`, expectedRevision: 1 });
   }
   console.log(`question identity work: ${JSON.stringify(measurements)}`);
   for (const result of measurements) {
@@ -579,7 +648,7 @@ for (const outcome of ['receipt', 'lost-reply', 'retry']) {
     view.records = [{ id: 'r3', details: ['新增'] }, view.records[0]];
     view.favorites = { b2: ['shared'] };
     const expectedChanges = [
-      { kind: 'put_header', header: { schemaVersion: 1, settings: {}, wrongBook: {}, favorites: { b2: ['shared'] }, crossPlatformMeta: {}, activeBankId: 'b1' } },
+      { kind: 'set_favorite', bank_id: 'b2', question_id: 'shared', enabled: true, metadata: null },
       { kind: 'put_question', bank_id: 'b2', question: view.banks[0].questions[0] },
       { kind: 'put_bank_metadata', bank: { id: 'b1', name: 'changed' } },
       { kind: 'put_question', bank_id: 'b1', question: added },
