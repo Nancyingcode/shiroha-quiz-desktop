@@ -20,6 +20,7 @@ body.desktop-mist-blue {
   --desktop-side-width: 200px;
   --desktop-page-gap: clamp(24px, 3vw, 48px);
   --desktop-titlebar-height: 36px;
+  --desktop-titlebar-foreground: #465b72;
   --desktop-content-height: calc(100vh - var(--desktop-titlebar-height));
   --desktop-scrollbar-size: 12px;
   --desktop-sidebar-duration: 220ms;
@@ -230,11 +231,11 @@ body.desktop-mist-blue .sidebar-toggle {
   box-shadow: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
-  color: var(--ink) !important;
+  color: var(--desktop-titlebar-foreground) !important;
   font-size: 0 !important;
   font-weight: 400 !important;
   transform: none !important;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease;
 }
 
 body.desktop-mist-blue .sidebar-toggle::before {
@@ -242,13 +243,12 @@ body.desktop-mist-blue .sidebar-toggle::before {
   width: 18px;
   height: 18px;
   background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 2v14'/%3E%3Crect x='7' y='2' width='9' height='14' rx='1.5'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg fill='none' stroke='black' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 2.5v13'/%3E%3Crect x='7.5' y='2.5' width='9' height='13' rx='1.5'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
   pointer-events: none;
 }
 
 body.desktop-mist-blue .sidebar-toggle:hover {
   background: var(--blue2) !important;
-  color: var(--ink) !important;
 }
 body.desktop-mist-blue .sidebar-toggle:focus-visible { outline-offset: -3px; }
 
@@ -518,7 +518,7 @@ body.desktop-mist-blue #desktop-titlebar {
   background-repeat: no-repeat;
   user-select: none;
 }
-body.desktop-mist-blue #desktop-window-drag { display: flex; align-items: center; flex: 1; min-width: 0; gap: 9px; padding-left: 15px; color: var(--muted); font-size: 12px; }
+body.desktop-mist-blue #desktop-window-drag { display: flex; align-items: center; flex: 1; min-width: 0; gap: 9px; padding-left: 15px; color: var(--desktop-titlebar-foreground); font-size: 12px; }
 body.desktop-mist-blue #desktop-window-drag > * { pointer-events: none; }
 body.desktop-mist-blue #desktop-window-drag img { width: 18px; height: 18px; border-radius: 5px; }
 body.desktop-mist-blue .desktop-window-controls { display: flex; }
