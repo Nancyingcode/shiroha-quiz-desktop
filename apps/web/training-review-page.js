@@ -744,7 +744,9 @@
       const box = $('#training-review-content');
       box.dataset.recordId = record.id;
       const active = box.contains(document.activeElement) ? document.activeElement : null;
-      const focused = active?.getAttribute('data-training-filter'); const focusedQuestion = active?.getAttribute('data-training-question'); const focusedPage = active?.dataset.pageControl;
+      const focused = active?.getAttribute('data-training-filter'); const focusedQuestion = active?.getAttribute('data-training-question');
+      const focusedPage = active?.dataset.pageControl;
+      const focusedPager = active?.closest('.list-pagination')?.id;
       let backLabel = i18n.text('nav.records');
       if (view.origin === 'dashboard') {
         backLabel = i18n.text('nav.home');
@@ -824,7 +826,10 @@
         box.querySelector(`[data-training-question="${focusedQuestion}"]`)?.focus({ preventScroll: true });
       }
 
-      restorePageFocus(box, focusedPage);
+      if (focusedPager) {
+        restorePageFocus(document.getElementById(focusedPager) || document.getElementById(`${card.id}-pager-top`), focusedPage);
+      }
+
       scheduleMathJaxTypesetV56(box);
     }
 

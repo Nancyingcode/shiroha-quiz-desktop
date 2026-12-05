@@ -266,10 +266,13 @@ test('界面语言试点：设置、首页、总提交草稿和结果可以在�
   assert.deepEqual(latest.details[1].chosen, ['北京市', '沪']);
   assert.equal(result.banks[0].questions[0].question, bank.questions[0].question);
   assert.equal(await page.locator('#p-wrong-overview h3').innerText(), 'Incorrect answers (1)');
-  const pager = page.locator('#p-wrong-overview-list-pager');
+  const pager = page.locator('#p-wrong-overview-list-pager-top');
+  assert.equal(await pager.getAttribute('aria-label'), 'Incorrect answers this round pagination (top)');
+  assert.equal(await page.locator('#p-wrong-overview-list-pager').isVisible(), false);
   assert.equal(await pager.getByLabel('Items per page', { exact: true }).inputValue(), '10');
   await practiceLanguage.selectOption('zh-CN');
   assert.equal(await page.locator('#p-wrong-overview h3').innerText(), '错题一览（1）');
+  assert.equal(await pager.getAttribute('aria-label'), '本轮错题一览顶部分页');
   assert.equal(await pager.getByLabel('本轮错题一览每页条数', { exact: true }).inputValue(), '10');
   await practiceLanguage.selectOption('en');
   assert.deepEqual(JSON.parse(await saved(page)), result);
@@ -472,13 +475,14 @@ test('题库搜索：匹配分页外题干、选项和富文本，并叠加题�
   await page.locator('#bank-search-query').fill('  NeEdLe  ');
   await page.locator('[data-preview-question="search-31"]').waitFor();
   assert.deepEqual(await page.locator('#bank-preview tbody tr > td:nth-child(2)').allInnerTexts(), ['16', '23', '28', '32']);
-  assert.match(await page.locator('#bank-preview-pager').innerText(), /共 4 项/);
+  assert.match(await page.locator('#bank-preview-pager-top').innerText(), /共 4 项/);
+  assert.equal(await page.locator('#bank-preview-pager').isVisible(), false);
   await page.locator('#bank-search-type').selectOption('multiple');
   await page.locator('[data-preview-question="search-22"]').waitFor();
   assert.equal(await page.locator('[data-preview-question]').count(), 1);
   await page.locator('#bank-search-query').fill('完全不存在');
   await page.locator('#bank-preview').getByText('没有符合条件的试题。', { exact: true }).waitFor();
-  assert.match(await page.locator('#bank-preview-pager').innerText(), /共 0 项/);
+  assert.match(await page.locator('#bank-preview-pager-top').innerText(), /共 0 项/);
   await page.locator('#bank-search-query').fill('');
   await page.locator('[data-preview-question="search-22"]').waitFor();
   assert.equal(await page.locator('[data-preview-question]').count(), 1);
@@ -522,7 +526,8 @@ test('题库搜索：键盘查看详情保留筛选和页码，切库后重新�
   await page.locator('#bank-preview [data-preview-question="same-id"]').waitFor();
   assert.equal(await page.locator('#bank-search-query').inputValue(), '连续搜索结果');
   assert.equal(await page.locator('#bank-question-selection').isHidden(), true);
-  assert.equal(await pager.locator('[aria-current="page"]:visible').innerText(), '1');
+  assert.equal(await pager.isVisible(), false);
+  assert.match(await page.locator('#bank-preview-pager-top').innerText(), /第 1 \/ 1 页/);
 });
 
 test('题库搜索：桌面摘要分批补读并覆盖分页之外，失败可重试', async (t) => {
@@ -1076,7 +1081,7 @@ test('训练记录删除：取消保留数据，确认只删除目标并刷新�
   await page.locator('[data-training-delete="keep-record"]').click();
   await page.locator('#app-dialog [data-dialog-accept]').click();
   await page.locator('#records-list').getByText('暂无练习或考试记录。', { exact: true }).waitFor();
-  assert.equal(await page.locator('#records-list-pager .list-pagination-status').innerText(), '共 0 项');
+  assert.equal(await page.locator('#records-list-pager-top .list-pagination-status').innerText(), '共 0 项');
   await page.locator('.nav[data-view="dashboard"]').click();
   assert.equal(await page.locator('#stat-records').innerText(), '0');
 });
@@ -1154,7 +1159,7 @@ test('训练记录删除：末页删除后回到有效分页，窄屏操作不�
   assert.deepEqual(layout, { fits: true, separate: true });
   await page.locator('[data-training-delete="page-record-10"]').click();
   await page.waitForFunction((key) => JSON.parse(globalThis.localStorage.getItem(key)).records.length === 10, KEY);
-  await page.locator('#records-list-pager .list-pagination-status').filter({ hasText: '第 1 / 1 页' }).waitFor();
+  await page.locator('#records-list-pager-top .list-pagination-status').filter({ hasText: '第 1 / 1 页' }).waitFor();
   assert.equal(await page.locator('#records-list .record-item').count(), 10);
 });
 
@@ -2031,15 +2036,20 @@ test('训练复盘：提前结束保留全部快照，选错与未答可筛选�
   assert.match(await page.locator('#training-question').textContent(), /未作答/);
   await page.locator('[data-training-filter="all"]').click();
   const pager = page.locator('#training-answer-card-pager');
+  const topPager = page.locator('#training-answer-card-pager-top');
   const currentPage = pager.locator('[aria-current="page"]:visible');
   await page.locator('[data-training-question="9"]').click();
   await page.locator('#training-next').click();
   assert.equal(await currentPage.innerText(), '2');
+  assert.equal(await topPager.locator('[aria-current="page"]:visible').innerText(), '2');
   assert.equal(await page.locator('[data-training-question="10"]').getAttribute('aria-pressed'), 'true');
   await page.locator('#training-prev').click();
   assert.equal(await currentPage.innerText(), '1');
   assert.equal(await page.locator('[data-training-question="9"]').getAttribute('aria-pressed'), 'true');
   await pager.getByRole('button', { name: '下一页', exact: true }).click();
+  const topCurrent = topPager.locator('[aria-current="page"]:visible');
+  assert.equal(await topCurrent.innerText(), '2');
+  assert.equal(await topCurrent.evaluate((node) => node === globalThis.document.activeElement), true);
   await page.locator('[data-training-question="11"]').click();
   assert.match(await page.locator('#training-question').textContent(), /历史快照第12题/);
   await page.setViewportSize({ width: 320, height: 900 });
@@ -2365,25 +2375,33 @@ test('列表分页：直接跳页、四档条数、跨页选择、键盘与窄�
   await page.locator('.nav[data-view="banks"]').click();
   const beforePaging = await saved(page);
   const pager = page.locator('#bank-preview-pager');
+  const topPager = page.locator('#bank-preview-pager-top');
   const current = () => pager.locator('[aria-current="page"]:visible');
+  const topCurrent = () => topPager.locator('[aria-current="page"]:visible');
   assert.equal(await page.locator('[data-select-bank-question]').count(), 10);
+  assert.equal(await page.locator('#bank-preview-pager-top + .table-wrap > #bank-preview').count(), 1);
+  assert.equal(await topPager.getAttribute('aria-label'), '当前题库预览顶部分页');
+  assert.equal(await pager.getAttribute('aria-label'), '当前题库预览底部分页');
   assert.equal(await pager.getByRole('button', { name: '上一页', exact: true }).isDisabled(), true);
   assert.equal(await pager.locator('select').inputValue(), '10');
   await page.locator('[data-select-bank-question="page-0"]').check();
-  await pager.getByRole('button', { name: '第 3 页', exact: true }).focus();
+  await topPager.getByRole('button', { name: '第 3 页', exact: true }).focus();
   await page.keyboard.press('Enter');
   assert.equal(await page.locator('#bank-preview tbody tr').first().locator('td').nth(1).innerText(), '21');
   assert.equal(await current().innerText(), '3');
-  assert.equal(await current().evaluate((node) => node === globalThis.document.activeElement), true);
+  assert.equal(await topCurrent().evaluate((node) => node === globalThis.document.activeElement), true);
+  assert.equal(await topPager.locator('.list-pagination-status').innerText(), await pager.locator('.list-pagination-status').innerText());
   await page.locator('[data-preview-question="page-20"]').click();
   await pager.getByRole('button', { name: '第 51 页', exact: true }).click();
   assert.equal(await page.locator('#bank-question-detail').count(), 0);
   assert.equal(await page.locator('[data-select-bank-question]').count(), 3);
   assert.equal(await pager.getByRole('button', { name: '下一页', exact: true }).isDisabled(), true);
-  for (const size of [20, 50, 100, 10]) {
-    await pager.locator('select').selectOption(String(size));
+  for (const [size, source] of [[20, topPager], [50, pager], [100, topPager], [10, pager]]) {
+    await source.locator('select').selectOption(String(size));
     assert.equal(await page.locator('[data-select-bank-question]').count(), size);
     assert.equal(await current().innerText(), '1');
+    assert.equal(await topPager.locator('select').inputValue(), String(size));
+    assert.equal(await pager.locator('select').inputValue(), String(size));
     assert.equal(await page.locator('[data-select-bank-question="page-0"]').isChecked(), true);
   }
   assert.equal(await saved(page), beforePaging);
@@ -2395,21 +2413,29 @@ test('列表分页：直接跳页、四档条数、跨页选择、键盘与窄�
   await page.locator('[data-openbank="bank-b"]').click();
   await page.locator('[data-openbank="bank-a"]').click();
   assert.equal(await current().innerText(), '1');
-  await pager.getByRole('button', { name: '第 3 页', exact: true }).click();
+  await pager.getByRole('button', { name: '第 2 页', exact: true }).click();
   for (const width of [390, 480, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await pager.scrollIntoViewIfNeeded();
-    const layout = await pager.evaluate((node) => ({ outsideTable: !node.closest('.table-wrap'), width: node.scrollWidth, available: node.clientWidth, left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right }));
-    assert.equal(layout.outsideTable, true);
-    assert.ok(layout.width <= layout.available + 1);
-    assert.ok(layout.left >= 0 && layout.right <= width);
-    const sizeStyle = await pager.locator('select').evaluate((node) => ({ height: node.getBoundingClientRect().height, radius: globalThis.getComputedStyle(node).borderRadius }));
-    assert.equal(sizeStyle.height, 32);
-    assert.equal(sizeStyle.radius, '6px');
-    await current().focus();
+    for (const controls of [topPager, pager]) {
+      const layout = await controls.evaluate((node) => ({ outsideTable: !node.closest('.table-wrap'), width: node.scrollWidth, available: node.clientWidth, left: node.getBoundingClientRect().left, right: node.getBoundingClientRect().right }));
+      assert.equal(layout.outsideTable, true);
+      assert.ok(layout.width <= layout.available + 1);
+      assert.ok(layout.left >= 0 && layout.right <= width);
+      const select = controls.locator('select');
+      const sizeStyle = await select.evaluate((node) => ({ height: node.getBoundingClientRect().height, radius: globalThis.getComputedStyle(node).borderRadius }));
+      assert.equal(sizeStyle.height, 32);
+      assert.equal(sizeStyle.radius, '6px');
+      const summary = await controls.locator('.list-pagination-status').boundingBox();
+      const size = await select.boundingBox();
+      const number = await controls.locator('[aria-current="page"]:visible').boundingBox();
+      assert.equal(summary.y + summary.height <= size.y, width <= 480);
+      assert.ok(number.y < size.y + size.height && number.y + number.height > size.y);
+    }
+
+    await topCurrent().focus();
     await page.keyboard.press('Enter');
-    assert.equal(await current().innerText(), '3');
-    assert.equal(await current().evaluate((node) => node === globalThis.document.activeElement), true);
+    assert.equal(await current().innerText(), '2');
+    assert.equal(await topCurrent().evaluate((node) => node === globalThis.document.activeElement), true);
   }
 
   await page.setViewportSize({ width: 390, height: 900 });
@@ -2419,8 +2445,8 @@ test('列表分页：直接跳页、四档条数、跨页选择、键盘与窄�
   assert.equal(await current().innerText(), '50');
   await pager.getByRole('button', { name: '下一页', exact: true }).press('Enter');
   assert.equal(await current().innerText(), '51');
-  assert.equal(await current().evaluate((node) => node === globalThis.document.activeElement), true);
-  assert.equal(await current().locator('..').evaluate((node) => node.classList.contains('is-compact')), true);
+  assert.equal(await topCurrent().evaluate((node) => node === globalThis.document.activeElement), true);
+  assert.equal(await topCurrent().locator('..').evaluate((node) => node.classList.contains('is-compact')), true);
 });
 
 test('列表分页：浏览器题库、错题、收藏、记录独立分页和筛选回首页', async (t) => {
@@ -2437,8 +2463,10 @@ test('列表分页：浏览器题库、错题、收藏、记录独立分页和�
   for (const [view, id, row] of [['banks', 'bank-list', '.bank-item'], ['wrongbook', 'wrongbook-list', '.wrong-item'], ['favorites', 'favorites-list-v596', '.favorite-question-row'], ['records', 'records-list', 'details']]) {
     await page.locator(`.nav[data-view="${view}"]`).click();
     const pager = page.locator(`#${id}-pager`);
+    const topPager = page.locator(`#${id}-pager-top`);
     assert.equal(await page.locator(`#${id}`).locator(row).count(), 10);
-    await pager.getByRole('button', { name: '第 3 页', exact: true }).click();
+    await topPager.getByRole('button', { name: '第 3 页', exact: true }).click();
+    assert.equal(await pager.locator('[aria-current="page"]:visible').innerText(), '3');
     assert.equal(await page.locator(`#${id}`).locator(row).count(), 3);
     if (view === 'favorites') { assert.equal(await page.locator('.favorite-question-number').first().innerText(), '21'); }
     if (view === 'wrongbook') {
@@ -2448,7 +2476,8 @@ test('列表分页：浏览器题库、错题、收藏、记录独立分页和�
       await page.locator('#wrong-sort-mode').selectOption('lastWrong');
       assert.equal(await pager.locator('[aria-current="page"]:visible').innerText(), '1');
       await page.locator('#wrong-status-filter').selectOption('已掌握');
-      assert.equal(await pager.getByRole('button').count(), 0);
+      assert.equal(await pager.isVisible(), false);
+      assert.equal(await topPager.getByRole('button').count(), 0);
       assert.match(await page.locator('#wrongbook-list').innerText(), /暂无错题/);
     }
     if (view === 'records') {
@@ -2476,11 +2505,16 @@ test('列表分页：删掉末页后回退，空库保留空态', async (t) => {
   await page.locator('body[data-storage-state="ready"]').waitFor();
   assert.equal(await pager.locator('[aria-current="page"]:visible').innerText(), '2');
   await pager.locator('select').selectOption('100');
+  const topPager = page.locator('#bank-preview-pager-top');
+  assert.equal(await pager.isVisible(), false);
+  assert.equal(await topPager.getByRole('button').count(), 0);
+  assert.equal(await topPager.locator('select').inputValue(), '100');
   await page.locator('#select-bank-question-page').click();
   await page.locator('#delete-selected-questions').click();
   await page.locator('body[data-storage-state="ready"]').waitFor();
-  assert.equal(await pager.getByRole('button').count(), 0);
-  assert.match(await pager.innerText(), /共 0 项/);
+  assert.equal(await pager.isVisible(), false);
+  assert.equal(await topPager.locator('select').count(), 0);
+  assert.match(await topPager.innerText(), /共 0 项/);
   assert.match(await page.locator('#bank-preview').innerText(), /当前题库暂无试题/);
 });
 
@@ -2537,7 +2571,7 @@ test('列表分页：快速返回同一页后旧读取不能再滚动或覆盖�
   const pager = page.locator('#bank-preview-pager');
   const pageButton = (number) => pager.getByRole('button', { name: `第 ${number} 页`, exact: true });
   await pageButton(2).evaluate((button) => {
-    const preview = globalThis.document.getElementById('bank-preview');
+    const preview = globalThis.document.getElementById('bank-preview-pager-top');
     globalThis.__pageScrolls = 0;
     preview.scrollIntoView = () => {
       globalThis.__pageScrolls += 1;
@@ -2572,7 +2606,9 @@ test('列表分页：快速返回同一页后旧读取不能再滚动或覆盖�
   });
   assert.equal(await page.evaluate(() => globalThis.__pageScrolls), 2);
   assert.equal(await currentRow.evaluate((row) => row === globalThis.__finishedPageRow), true);
-  assert.equal(await pageButton(2).evaluate((node) => node === globalThis.document.activeElement), true);
+  const topCurrent = page.locator('#bank-preview-pager-top [aria-current="page"]:visible');
+  assert.equal(await topCurrent.innerText(), '2');
+  assert.equal(await topCurrent.evaluate((node) => node === globalThis.document.activeElement), true);
 });
 
 test('列表分页：同题库同题量覆盖恢复后只重置页码和筛选键，保留各列表条数', async (t) => {
@@ -2874,7 +2910,9 @@ test('总提交结果列出全部错题，保留跨库来源且不截断到八�
   const overview = page.locator('#p-wrong-overview');
   assert.equal(await overview.locator('[data-wrong-question-index]').count(), 10);
   assert.match(await overview.locator('[data-wrong-question-index="0"]').innerText(), /阶段A全题型/);
-  await page.locator('#p-wrong-overview-list-pager').getByRole('button', { name: '第 2 页', exact: true }).click();
+  const topPager = page.locator('#p-wrong-overview-list-pager-top');
+  await topPager.getByRole('button', { name: '第 2 页', exact: true }).click();
+  assert.equal(await page.locator('#p-wrong-overview-list-pager [aria-current="page"]:visible').innerText(), '2');
   assert.equal(await overview.locator('[data-wrong-question-index]').count(), 3);
   const last = overview.locator('[data-wrong-question-index="12"]');
   assert.equal(await last.locator('.review-options .option').count(), 2);
@@ -2885,12 +2923,14 @@ test('总提交结果列出全部错题，保留跨库来源且不截断到八�
   assert.equal(JSON.parse(await saved(page)).records[0].details.length, 13);
   const after = await saved(page);
   await page.locator('#p-wrong-overview-list-pager select').selectOption('20');
+  assert.equal(await topPager.locator('select').inputValue(), '20');
+  assert.equal(await page.locator('#p-wrong-overview-list-pager').isVisible(), false);
   assert.equal(await overview.locator('[data-wrong-question-index]').count(), 13);
   assert.equal(await saved(page), after);
   await page.locator('#again-practice').click();
   await page.locator('#p-submit-all').click();
   await page.locator('#p-wrong-overview').waitFor();
-  assert.equal(await page.locator('#p-wrong-overview-list-pager [aria-current="page"]:visible').innerText(), '1');
+  assert.match(await topPager.locator('.list-pagination-status').innerText(), /第 1 \/ 1 页/);
 });
 
 test('总提交：全题型、跨库同 ID、键盘与草稿不提前计分', async (t) => {

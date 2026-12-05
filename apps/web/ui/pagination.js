@@ -70,7 +70,6 @@
   function renderPageActions(controls, {
     page,
     pages,
-    title,
     size,
     changePage,
     copy,
@@ -78,11 +77,12 @@
     const actions = document.createElement('div');
     actions.className = 'list-pagination-controls';
     controls.appendChild(actions);
-    renderPageNumbers(actions, page, pages, changePage, copy);
+    if (pages > 1) {
+      renderPageNumbers(actions, page, pages, changePage, copy);
+    }
 
     const select = document.createElement('select');
     select.className = 'list-page-size';
-    copy.bindAttribute(select, 'aria-label', 'pagination.size', { title });
     select.dataset.pageControl = 'size';
     for (const pageSize of PAGE_SIZES) {
       const option = document.createElement('option');
@@ -97,9 +97,13 @@
     actions.appendChild(select);
   }
 
+  function paginationId(target, top) {
+    return `${target.id}-pager${top ? '-top' : ''}`;
+  }
+
   // 分页控件放在表格外，让窄屏的表格横向滚动不遮住按钮。
-  function ensureControls(target) {
-    const id = `${target.id}-pager`;
+  function ensureControls(target, top) {
+    const id = paginationId(target, top);
     const existing = document.getElementById(id);
     if (existing) {
       return existing;
@@ -107,23 +111,80 @@
 
     const controls = document.createElement('nav');
     controls.id = id;
-    controls.className = 'list-pagination';
+    controls.className = top ? 'list-pagination list-pagination-top' : 'list-pagination';
+    controls.dataset.paginationTarget = target.id;
+    const status = document.createElement('span');
+    status.className = 'list-pagination-status';
+    if (top) {
+      status.setAttribute('role', 'status');
+    }
+
+    controls.appendChild(status);
     const anchor = target.closest('.table-wrap') || target;
-    anchor.insertAdjacentElement('afterend', controls);
+    anchor.insertAdjacentElement(top ? 'beforebegin' : 'afterend', controls);
     return controls;
   }
 
-  // 宽窄布局切换或按钮变成禁用时，将焦点交给可见的当前页按钮。
-  function restoreFocus(controls, focusKey) {
-    if (!focusKey) {
-      return;
+  // 切换语言时重新读取列表的已翻译标题，保留复盘、当前页和焦点。
+  function labelControls(controls, target) {
+    const title = target.getAttribute('aria-label') || target.closest('.card')?.querySelector('h2')?.textContent || '列表';
+    const labelKey = controls.classList.contains('list-pagination-top') ? 'pagination.controlsTop' : 'pagination.controlsBottom';
+    i18n.bindAttribute(controls, 'aria-label', labelKey, { title });
+    const select = controls.querySelector('select');
+    if (select) {
+      i18n.bindAttribute(select, 'aria-label', 'pagination.size', { title });
+    }
+  }
+
+  // 练习结果和复盘可在切换语言时保留现有的分页节点。
+  function refreshLabels() {
+    for (const controls of document.querySelectorAll('.list-pagination')) {
+      const target = document.getElementById(controls.dataset.paginationTarget);
+      if (target) {
+        labelControls(controls, target);
+      }
+    }
+  }
+
+  // 只由顶部通知结果变化。两处统计和可用操作仍来自同一页。
+  function renderControls(controls, target, { range, total, size }, changePage) {
+    const {
+      page,
+      pages,
+      start,
+      end,
+    } = range;
+    const status = controls.firstElementChild;
+    status.nextElementSibling?.remove();
+    if (total === 0) {
+      i18n.bindText(status, 'pagination.empty');
+    } else {
+      i18n.bindText(status, 'pagination.position', {
+        page: page + 1, pages, start: start + 1, end, total,
+      });
+      renderPageActions(controls, {
+        page, pages, size, changePage, copy: i18n,
+      });
+    }
+
+    labelControls(controls, target);
+  }
+
+  // 宽窄布局或可用页码变化后保留对应的可见控件；单页时选中条数。
+  function pageControl(controls, focusKey) {
+    if (!controls || !focusKey) {
+      return null;
     }
 
     const candidates = [...controls.querySelectorAll('[data-page-control]')]
       .filter((node) => node.getClientRects().length && !node.disabled);
-    const nextFocus = candidates.find((node) => node.dataset.pageControl === focusKey)
-      || candidates.find((node) => node.getAttribute('aria-current') === 'page');
-    nextFocus?.focus({ preventScroll: true });
+    return candidates.find((node) => node.dataset.pageControl === focusKey)
+      || candidates.find((node) => node.getAttribute('aria-current') === 'page')
+      || candidates.find((node) => node.dataset.pageControl === 'size');
+  }
+
+  function restoreFocus(controls, focusKey) {
+    pageControl(controls, focusKey)?.focus({ preventScroll: true });
   }
 
   // 列表按钮的 data 属性标识操作与实体；重排后仍应聚焦原题或原记录。
@@ -136,7 +197,13 @@
       return () => document.getElementById(focused.id);
     }
 
-    const list = focused.closest('#bank-list,#bank-preview,#wrongbook-list,#favorites-list-v596,#records-list,#recent-training,.list-pagination');
+    const pager = focused.closest('.list-pagination');
+    const focusKey = focused.dataset.pageControl;
+    if (pager && focusKey) {
+      return () => pageControl(document.getElementById(pager.id) || document.getElementById(`${pager.id}-top`), focusKey);
+    }
+
+    const list = focused.closest('#bank-list,#bank-preview,#wrongbook-list,#favorites-list-v596,#records-list,#recent-training');
     const action = focused.getAttributeNames().find((key) => key.startsWith('data-') && !key.startsWith('data-i18n'));
     if (!list || !action) {
       return null;
@@ -234,7 +301,7 @@
     }
 
     // 为分页目标维护独立的请求页和焦点，返回当前页供页面按需读取正文。
-    function render(rows, key, target, renderList, localizedTitle) {
+    function render(rows, key, target, renderList) {
       let entry = entries.get(target.id);
       if (!entry) {
         entry = { key, page: 0, size: PAGE_SIZES[0], scrollRequest: null };
@@ -247,60 +314,54 @@
         entry.scrollRequest = null;
       }
 
+      const range = listPageRange(rows.length, entry.page, entry.size);
       const {
         page,
         pages,
         start,
         end,
-      } = listPageRange(rows.length, entry.page, entry.size);
+      } = range;
       entry.page = page;
-      const controls = ensureControls(target);
+      const top = ensureControls(target, true);
+      const bottomId = paginationId(target, false);
+      const previousBottom = document.getElementById(bottomId);
       const active = document.activeElement;
-      const focusKey = controls.contains(active) ? active.dataset.pageControl : null;
+      const fromBottom = previousBottom?.contains(active);
+      const focusKey = top.contains(active) || fromBottom ? active?.dataset.pageControl : null;
       const view = target.closest('.view');
-      const title = localizedTitle || target.closest('.card')?.querySelector('h2')?.textContent
-        || target.getAttribute('aria-label') || '列表';
-      const copy = i18n;
-      copy.bindAttribute(controls, 'aria-label', 'pagination.controls', { title });
-      controls.replaceChildren();
-      const status = document.createElement('span');
-      status.className = 'list-pagination-status';
-      status.setAttribute('role', 'status');
-      if (rows.length) {
-        copy.bindText(status, 'pagination.position', {
-          page: page + 1,
-          pages,
-          start: start + 1,
-          end,
-          total: rows.length,
-        });
-      } else {
-        copy.bindText(status, 'pagination.empty');
-      }
-
-      controls.appendChild(status);
-      if (!rows.length) {
-        return [];
-      }
 
       // 重新渲染结束后，只有发起最后一次翻页的控件才能滚动列表。
-      const changePage = async (next, size = entry.size) => {
+      const changePage = async (atTop, next, size = entry.size) => {
         // 同页往返和恢复后可再次出现相同页码，不可复用的标记能区分这些请求。
         const request = Symbol();
         entry.scrollRequest = request;
         entry.page = next;
         entry.size = size;
         await renderList();
-        const stillCurrent = entry.scrollRequest === request && entry.page === next && target.isConnected;
-        if (stillCurrent && (!view || view.classList.contains('active'))) {
-          target.scrollIntoView({ block: 'start', behavior: 'instant' });
+        const currentTop = document.getElementById(top.id);
+        const stillCurrent = entry.scrollRequest === request && entry.page === next && entry.size === size;
+        if (!stillCurrent || !currentTop || (view && !view.classList.contains('active'))) {
+          return;
+        }
+
+        currentTop.scrollIntoView({ block: atTop ? 'nearest' : 'start', behavior: 'instant' });
+        const focused = document.activeElement;
+        if (!atTop && document.getElementById(bottomId)?.contains(focused)) {
+          restoreFocus(currentTop, focused.dataset.pageControl);
         }
       };
 
-      renderPageActions(controls, {
-        page, pages, title, size: entry.size, changePage, copy,
-      });
-      restoreFocus(controls, focusKey);
+      const info = { range, total: rows.length, size: entry.size };
+      renderControls(top, target, info, changePage.bind(null, true));
+      let bottom;
+      if (pages > 1) {
+        bottom = ensureControls(target, false);
+        renderControls(bottom, target, info, changePage.bind(null, false));
+      } else {
+        previousBottom?.remove();
+      }
+
+      restoreFocus(fromBottom && bottom ? bottom : top, focusKey);
       return rows.slice(start, end);
     }
 
@@ -310,6 +371,7 @@
       resetAfterRestore,
       goToItem,
       restoreFocus,
+      refreshLabels,
       preserveViewPosition,
       cancelPendingScrolls,
     };

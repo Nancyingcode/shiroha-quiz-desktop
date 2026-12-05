@@ -2073,6 +2073,7 @@
   // 只刷新依赖区域格式的摘要，练习和其他已挂载控件由词条更新保留原节点。
   function refreshLocale() {
     syncLocalizedPageTitle();
+    pagination.refreshLabels();
     syncHomeVersionPromptV586();
     renderStats();
     renderBankSelect();

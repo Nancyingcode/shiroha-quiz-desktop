@@ -439,11 +439,17 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px 20px;
+  gap: 6px 20px;
   margin-top: 20px;
   min-width: 0;
   font-size: 13px;
   font-weight: 400;
+}
+
+.list-pagination-top {
+  margin-top: 0;
+  margin-bottom: 12px;
+  scroll-margin-top: 76px;
 }
 
 .list-pagination-status {
@@ -529,10 +535,9 @@
 
 /* 历史移动端表单对高度与圆角使用 important；分页须保留紧凑尺寸。 */
 body .list-pagination select.list-page-size:not([multiple]):not([size]) {
-  width: 104px;
+  width: var(--list-page-size-width, 104px);
   min-height: 32px !important;
   height: 32px;
-  padding: 4px 8px;
   border: 1px solid #d7dbe1;
   border-color: #d7dbe1 !important;
   border-radius: 6px !important;
@@ -552,14 +557,19 @@ body .list-pagination select.list-page-size:not([multiple]):not([size]) {
 }
 
 @container (max-width:440px) {
+  .list-pagination-status {
+    flex-basis: 100%;
+  }
+  .list-pagination-controls {
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+  }
   .list-page-numbers.is-wide {
     display: none;
   }
   .list-page-numbers.is-compact {
     display: flex;
-  }
-  .list-pagination-controls {
-    gap: 10px 12px;
   }
   .list-page-numbers {
     gap: 3px;
@@ -571,6 +581,16 @@ body .list-pagination select.list-page-size:not([multiple]):not([size]) {
   }
   .list-pagination .list-page-gap {
     width: 20px;
+  }
+  .list-pagination .list-page-size {
+    --list-page-size-width:88px;
+    --list-page-size-padding-start:6px;
+    --list-page-size-padding-end:20px;
+    --list-page-size-icon-width:16px;
+    margin-inline-start: auto;
+  }
+  :lang(en) .list-pagination .list-page-size {
+    --list-page-size-width:112px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -631,7 +651,7 @@ body select:not([multiple]):not([size]):disabled {
 }
 
 body .list-pagination select.list-page-size {
-  padding: 4px 28px 4px 10px;
+  padding: 4px var(--list-page-size-padding-end, 28px) 4px var(--list-page-size-padding-start, 10px);
   background-position: right 9px center;
   font-size: 13px;
 }
@@ -718,11 +738,11 @@ body .list-pagination select.list-page-size {
     cursor: not-allowed;
   }
   body .list-pagination select.list-page-size {
-    grid-template-columns: minmax(0, 1fr) 24px;
+    grid-template-columns: minmax(0, 1fr) var(--list-page-size-icon-width, 24px);
     padding-right: 0;
   }
   body .list-pagination select.list-page-size::picker-icon {
-    width: 24px;
+    width: var(--list-page-size-icon-width, 24px);
   }
 }
 @media (prefers-reduced-motion: no-preference) {

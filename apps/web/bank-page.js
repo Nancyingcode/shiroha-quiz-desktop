@@ -380,7 +380,8 @@
       const selectedType = typeSelect.value;
       const filterKey = JSON.stringify([bank.id, rawSearch, selectedType]);
       if (filterKey !== bankPreviewFilterKey) {
-        document.getElementById('bank-preview-pager')?.replaceChildren();
+        $('#bank-preview-pager-top')?.remove();
+        $('#bank-preview-pager')?.remove();
         bankPreviewFilterKey = filterKey;
       }
 

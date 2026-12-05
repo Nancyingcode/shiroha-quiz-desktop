@@ -76,12 +76,13 @@
   flex-wrap:wrap;
   align-items:center;
   justify-content:flex-end;
-  gap:12px 20px;
+  gap:6px 20px;
   margin-top:20px;
   min-width:0;
   font-size:13px;
   font-weight:400;
 }
+.list-pagination-top{margin-top:0;margin-bottom:12px;scroll-margin-top:76px}
 .list-pagination-status{margin-right:auto;color:var(--muted);font-size:12px;line-height:1.5}
 .list-pagination-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px 20px;max-width:100%;min-width:0}
 .list-page-numbers{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;min-width:0}
@@ -111,16 +112,25 @@
 .list-pagination .list-page-button:disabled{color:#c3c9d2;cursor:not-allowed;opacity:1}
 .list-pagination .list-page-button[data-page-control="previous"],.list-pagination .list-page-button[data-page-control="next"]{font-size:23px;font-weight:300}
 /* 历史移动端表单对高度与圆角使用 important；分页须保留紧凑尺寸。 */
-body .list-pagination select.list-page-size:not([multiple]):not([size]){width:104px;min-height:32px !important;height:32px;padding:4px 8px;border:1px solid #d7dbe1;border-color:#d7dbe1 !important;border-radius:6px !important;background:#fff;color:var(--ink);font-size:13px;font-weight:400;box-shadow:none} /* 分页是 32px 紧凑控件，保留 6px 圆角，不参与输入框统一；全局下拉框规则同为 important，只能靠 :not() 提高特异性压过它，不能只加 body 前缀（两者都是 (0,2,2)，后来的胜出）。 */
+body .list-pagination select.list-page-size:not([multiple]):not([size]){width:var(--list-page-size-width,104px);min-height:32px !important;height:32px;border:1px solid #d7dbe1;border-color:#d7dbe1 !important;border-radius:6px !important;background:#fff;color:var(--ink);font-size:13px;font-weight:400;box-shadow:none} /* 分页是 32px 紧凑控件，保留 6px 圆角，不参与输入框统一；全局下拉框规则同为 important，只能靠 :not() 提高特异性压过它，不能只加 body 前缀（两者都是 (0,2,2)，后来的胜出）。 */
 .list-pagination :is(button,select):focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 :is(#bank-list,#bank-preview,#wrongbook-list,#favorites-list-v596,#records-list,#p-wrong-overview-list){scroll-margin-top:76px}
 @container (max-width:440px){
+  .list-pagination-status{flex-basis:100%}
+  .list-pagination-controls{width:100%;justify-content:space-between;gap:6px}
   .list-page-numbers.is-wide{display:none}
   .list-page-numbers.is-compact{display:flex}
-  .list-pagination-controls{gap:10px 12px}
   .list-page-numbers{gap:3px}
   .list-pagination .list-page-button{width:28px;height:30px;min-height:30px}
   .list-pagination .list-page-gap{width:20px}
+  .list-pagination .list-page-size{
+    --list-page-size-width:88px;
+    --list-page-size-padding-start:6px;
+    --list-page-size-padding-end:20px;
+    --list-page-size-icon-width:16px;
+    margin-inline-start:auto;
+  }
+  :lang(en) .list-pagination .list-page-size{--list-page-size-width:112px}
 }
 @media(prefers-reduced-motion:no-preference){#app-dialog[open]{animation:app-dialog-enter .14s ease-out}@keyframes app-dialog-enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}}
 
@@ -163,7 +173,7 @@ body select:not([multiple]):not([size]):disabled{
   opacity:1;
 }
 body .list-pagination select.list-page-size{
-  padding:4px 28px 4px 10px;
+  padding:4px var(--list-page-size-padding-end,28px) 4px var(--list-page-size-padding-start,10px);
   background-position:right 9px center;
   font-size:13px;
 }
@@ -249,11 +259,11 @@ body .list-pagination select.list-page-size{
     cursor:not-allowed;
   }
   body .list-pagination select.list-page-size{
-    grid-template-columns:minmax(0,1fr) 24px;
+    grid-template-columns:minmax(0,1fr) var(--list-page-size-icon-width,24px);
     padding-right:0;
   }
   body .list-pagination select.list-page-size::picker-icon{
-    width:24px;
+    width:var(--list-page-size-icon-width,24px);
   }
 }
 @media(prefers-reduced-motion:no-preference){

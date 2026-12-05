@@ -424,7 +424,7 @@
       }
 
       // eslint-disable-next-line prefer-template -- 历史数据字段可能是对象，保留 + 的默认转换；字段类型受约束后移除此例外。
-      const rows = nativePage(wrong, 'practice-wrong:' + record.id, target, () => renderPracticeWrongPage(record), '本轮错题一览');
+      const rows = nativePage(wrong, 'practice-wrong:' + record.id, target, () => renderPracticeWrongPage(record));
       target.innerHTML = renderPracticeWrongRows(record, rows);
       updateReviewAnalysisPanels();
     }
