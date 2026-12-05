@@ -7951,12 +7951,13 @@ body.practice-focus.practice-rail-collapsed-v34 #practice-card > .practice-side-
   flex-wrap:wrap;
   align-items:center;
   justify-content:flex-end;
-  gap:12px 20px;
+  gap:6px 20px;
   margin-top:20px;
   min-width:0;
   font-size:13px;
   font-weight:400;
 }
+.list-pagination-top{margin-top:0;margin-bottom:12px;scroll-margin-top:76px}
 .list-pagination-status{margin-right:auto;color:var(--muted);font-size:12px;line-height:1.5}
 .list-pagination-controls{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px 20px;max-width:100%;min-width:0}
 .list-page-numbers{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;min-width:0}
@@ -7990,12 +7991,20 @@ body.practice-focus.practice-rail-collapsed-v34 #practice-card > .practice-side-
 .list-pagination :is(button,select):focus-visible{outline:2px solid var(--blue);outline-offset:3px}
 :is(#bank-list,#bank-preview,#wrongbook-list,#favorites-list-v596,#records-list,#p-wrong-overview-list){scroll-margin-top:76px}
 @container (max-width:440px){
+  .list-pagination-status{flex-basis:100%}
+  .list-pagination-controls{width:100%;justify-content:space-between;gap:6px}
   .list-page-numbers.is-wide{display:none}
   .list-page-numbers.is-compact{display:flex}
-  .list-pagination-controls{gap:10px 12px}
   .list-page-numbers{gap:3px}
   .list-pagination .list-page-button{width:28px;height:30px;min-height:30px}
   .list-pagination .list-page-gap{width:20px}
+  .list-pagination select.list-page-size{
+    --list-page-size-padding-start:6px;
+    --list-page-size-padding-end:20px;
+    --list-page-size-icon-width:16px;
+    width:88px;
+    margin-left:auto;
+  }
 }
 @media(prefers-reduced-motion:no-preference){#app-dialog[open]{animation:app-dialog-enter .14s ease-out}@keyframes app-dialog-enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}}
 
@@ -8037,7 +8046,7 @@ body select:not([multiple]):not([size]):disabled{
   opacity:1;
 }
 body .list-pagination select.list-page-size{
-  padding:4px 28px 4px 10px;
+  padding:4px var(--list-page-size-padding-end,28px) 4px var(--list-page-size-padding-start,10px);
   background-position:right 9px center;
   font-size:13px;
 }
@@ -8123,11 +8132,11 @@ body .list-pagination select.list-page-size{
     cursor:not-allowed;
   }
   body .list-pagination select.list-page-size{
-    grid-template-columns:minmax(0,1fr) 24px;
+    grid-template-columns:minmax(0,1fr) var(--list-page-size-icon-width,24px);
     padding-right:0;
   }
   body .list-pagination select.list-page-size::picker-icon{
-    width:24px;
+    width:var(--list-page-size-icon-width,24px);
   }
 }
 @media(prefers-reduced-motion:no-preference){

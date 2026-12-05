@@ -145,39 +145,47 @@ function listPageNumbers(page,pages,compact=false){
   else if(end<pages-2)numbers.push('ellipsis');
   numbers.push(pages);return numbers;
 }
-function nativePage(rows,key,target,render){
-  let entry=nativePages.get(target.id);
-  if(!entry){entry={key,page:0,size:LIST_PAGE_SIZES[0]};nativePages.set(target.id,entry)}
-  if(entry.key!==key){entry.key=key;entry.page=0}
-  const {page,pages,start,end}=listPageRange(rows.length,entry.page,entry.size);
-  entry.page=page;
-  const id=target.id+'-pager';let controls=document.getElementById(id);
+function listPaginationFocus(targetId){
+  const active=document.activeElement,controls=active?.closest('.list-pagination');
+  const top=controls?.id===targetId+'-pager-top';
+  if(top||controls?.id===targetId+'-pager')return {top,key:active.dataset.pageControl};
+  return null;
+}
+function focusListPaginationControl(controls,key){
+  const candidates=[...controls.querySelectorAll('[data-page-control]')].filter(node=>node.getClientRects().length&&!node.disabled);
+  const nextFocus=candidates.find(node=>node.dataset.pageControl===key)
+    ??candidates.find(node=>node.getAttribute('aria-current')==='page')
+    ??candidates.find(node=>node.dataset.pageControl==='size');
+  nextFocus?.focus({preventScroll:true});
+}
+function listPaginationNav(anchor,id,position){
+  let controls=document.getElementById(id);
   if(!controls){
-    controls=document.createElement('nav');controls.id=id;controls.className='list-pagination';
-    const anchor=target.closest('.table-wrap')||target;anchor.insertAdjacentElement('afterend',controls);
+    controls=document.createElement('nav');controls.id=id;controls.className='list-pagination list-pagination-'+position;
+    const status=document.createElement('span');status.className='list-pagination-status';
+    if(position==='top')status.setAttribute('role','status');
+    controls.appendChild(status);
+    anchor.insertAdjacentElement(position==='top'?'beforebegin':'afterend',controls);
   }
-  const focusKey=controls.contains(document.activeElement)?document.activeElement.dataset.pageControl:null;
-  const view=target.closest('.view');
-  const title=target.closest('.card')?.querySelector('h2')?.textContent||target.getAttribute('aria-label')||'列表';
-  controls.setAttribute('aria-label',title+'分页');controls.replaceChildren();
-  const status=document.createElement('span');status.className='list-pagination-status';status.setAttribute('role','status');
-  status.textContent=rows.length?`第 ${page+1} / ${pages} 页 · ${start+1}–${end} 项，共 ${rows.length} 项`:'共 0 项';controls.appendChild(status);
-  if(!rows.length)return [];
-  const changePage=async(next,size=entry.size)=>{
-    entry.page=next;entry.size=size;
-    await render();
-    const stillCurrent=entry.key===key&&entry.page===next&&entry.size===size&&target.isConnected;
-    if(stillCurrent&&(!view||view.classList.contains('active')))target.scrollIntoView({block:'start',behavior:'instant'});
-  };
+  return controls;
+}
+function renderListPagination(controls,title,{page,pages,start,end,total,size},changePage){
+  controls.setAttribute('aria-label',title);
+  const status=controls.firstElementChild;
+  const summary=total?`第 ${page+1} / ${pages} 页 · ${start+1}–${end} 项，共 ${total} 项`:'共 0 项';
+  if(status.textContent!==summary)status.textContent=summary;
+  status.nextElementSibling?.remove();
+  if(!total)return;
   const actions=document.createElement('div');actions.className='list-pagination-controls';controls.appendChild(actions);
   const addButton=(group,text,name,value,disabled,control)=>{
     const button=document.createElement('button');button.type='button';button.textContent=text;button.className='list-page-button';
     button.setAttribute('aria-label',name);button.dataset.pageControl=control;button.disabled=disabled;
     if(control==='page:'+page)button.setAttribute('aria-current','page');
-    button.onclick=()=>changePage(value);group.appendChild(button);
+    button.onclick=()=>changePage(value,size,control);group.appendChild(button);
   };
   // 容器宽度决定显示哪组页码；窄卡片（含桌面侧栏布局）也保留首末页与键盘入口。
-  for(const compact of [false,true]){
+  const numberLayouts=pages>1?[false,true]:[];
+  for(const compact of numberLayouts){
     const group=document.createElement('div');group.className='list-page-numbers '+(compact?'is-compact':'is-wide');actions.appendChild(group);
     addButton(group,'‹','上一页',page-1,page===0,'previous');
     for(const n of listPageNumbers(page+1,pages,compact)){
@@ -187,13 +195,40 @@ function nativePage(rows,key,target,render){
     addButton(group,'›','下一页',page+1,page===pages-1,'next');
   }
   const select=document.createElement('select');select.className='list-page-size';select.setAttribute('aria-label',title+'每页条数');select.dataset.pageControl='size';
-  for(const size of LIST_PAGE_SIZES){const option=document.createElement('option');option.value=String(size);option.textContent=`${size} 条/页`;select.appendChild(option)}
-  select.value=String(entry.size);select.onchange=()=>changePage(0,Number(select.value));actions.appendChild(select);
-  if(focusKey){
-    const candidates=[...controls.querySelectorAll('[data-page-control]')].filter(node=>node.getClientRects().length&&!node.disabled);
-    const nextFocus=candidates.find(node=>node.dataset.pageControl===focusKey)||candidates.find(node=>node.getAttribute('aria-current')==='page');
-    nextFocus?.focus({preventScroll:true});
-  }
+  for(const pageSize of LIST_PAGE_SIZES){const option=document.createElement('option');option.value=String(pageSize);option.textContent=`${pageSize} 条/页`;select.appendChild(option)}
+  select.value=String(size);select.onchange=()=>changePage(0,Number(select.value),'size');actions.appendChild(select);
+}
+function nativePage(rows,key,target,render,focus=listPaginationFocus(target.id)){
+  let entry=nativePages.get(target.id);
+  if(!entry){entry={key,page:0,size:LIST_PAGE_SIZES[0]};nativePages.set(target.id,entry)}
+  if(entry.key!==key){entry.key=key;entry.page=0;entry.navigation=null}
+  const total=rows.length,range=listPageRange(total,entry.page,entry.size);
+  const {page,pages,start,end}=range;
+  entry.page=page;
+  const bottomId=target.id+'-pager',topId=bottomId+'-top';
+  const anchor=target.closest('.table-wrap')||target;
+  const view=target.closest('.view');
+  const title=target.getAttribute('aria-label')||target.closest('.card')?.querySelector('h2')?.textContent||'列表';
+  const changePage=async(fromTop,next,size,focusKey)=>{
+    // 快速往返同一页时，较早的请求即使页码相同，也不能再次移动视口或焦点。
+    const navigation=Symbol();
+    entry.navigation=navigation;entry.page=next;entry.size=size;
+    await render();
+    const stillCurrent=nativePages.get(target.id)?.navigation===navigation&&entry.key===key&&entry.page===next&&entry.size===size;
+    const currentTop=document.getElementById(topId);
+    if(!stillCurrent||!currentTop||view&&!view.classList.contains('active'))return;
+    currentTop.scrollIntoView({block:fromTop?'nearest':'start',behavior:'instant'});
+    if(!fromTop&&document.getElementById(bottomId)?.contains(document.activeElement))focusListPaginationControl(currentTop,focusKey);
+  };
+  const info={...range,total,size:entry.size};
+  const top=listPaginationNav(anchor,topId,'top');
+  renderListPagination(top,title+'顶部分页',info,changePage.bind(null,true));
+  let bottom;
+  if(pages>1){
+    bottom=listPaginationNav(anchor,bottomId,'bottom');
+    renderListPagination(bottom,title+'底部分页',info,changePage.bind(null,false));
+  }else document.getElementById(bottomId)?.remove();
+  if(focus?.key)focusListPaginationControl(focus.top?top:bottom||top,focus.key);
   return rows.slice(start,end);
 }
 function releaseNativeView(){if(nativeReads.size||mutationBusy)return;ShirohaPlatform.storage.releaseView?.(state,[...(practice.items||[]),...(exam.items||[])].map(item=>({bankId:practiceItemBankIdV8916(item),questionId:practiceQuestionV8916(item).id})));nativeOpenRecords.clear()}
@@ -8158,9 +8193,9 @@ async function renderTrainingReview(){
   const denominator=meta?.submitMode==='single'?record.answered:record.total;
   const box=$('#training-review-content');box.dataset.recordId=record.id;
   const active=box.contains(document.activeElement)?document.activeElement:null;
-  const focused=active?.getAttribute('data-training-filter'),focusedQuestion=active?.getAttribute('data-training-question'),focusedPage=active?.dataset.pageControl;
+  const focused=active?.getAttribute('data-training-filter'),focusedQuestion=active?.getAttribute('data-training-question'),focusedPage=listPaginationFocus('training-answer-card');
   box.innerHTML=`<button type="button" class="ghost mini-btn" id="training-review-back">← 返回${view.origin==='dashboard'?'首页':view.origin==='practice'||view.origin==='exam'?'训练结果':'训练记录'}</button><div class="section-head"><div><h2>${esc(trainingTitle(record))}</h2><p class="muted">${esc(fmt(record.date))} · ${esc(record.mode)} · ${meta?{single:'单题提交',total:'总提交',exam:'考试交卷'}[meta.submitMode]||'':''} · ${trainingCompletion(record)}</p></div></div><div class="score-card"><div class="metric"><span>正确</span><b>${counts.correct}</b></div><div class="metric"><span>错误（已作答）</span><b>${counts.wrong}</b></div><div class="metric"><span>未作答</span><b>${counts.unanswered}</b></div><div class="metric"><span>用时</span><b>${ShirohaTraining.formatDuration(record.duration)}</b></div></div><p class="muted">正确率 ${record.accuracy}%${meta?` · ${record.correct}/${denominator} 道${meta.submitMode==='single'?'已判定题':'本轮题目'}`:'（沿用历史统计）'} · ${meta?.timing==='active'?'已扣除暂停':'原记录用时，可能包含停留时间'}</p>${missing?`<p class="notice">另有 ${missing} 道题未记录原题快照，无法还原；旧明细顺序不代表本轮题序。</p>`:''}${meta&&meta.submitMode!=='single'&&counts.unanswered?'<p class="notice">未作答题已按本轮原规则计错；上方“错误（已作答）”只统计实际作答错误。</p>':''}<div class="training-filters" aria-label="复盘题目筛选">${[['all','全部题目',rows.length],['correct','正确',counts.correct],['wrong','错误',counts.wrong],['unanswered','未作答',counts.unanswered]].map(([key,text,count])=>`<button type="button" class="ghost mini-btn" data-training-filter="${key}" aria-pressed="${view.filter===key}">${text} ${count}</button>`).join('')}</div><div id="training-answer-card" class="training-answer-card" aria-label="本轮答题卡"></div><p class="muted">✓ 正确　× 错误　— 未作答</p><section id="training-question" aria-label="选中题目复盘">${selected?renderTrainingQuestion(selected):'<p class="empty" role="status">当前筛选没有题目。</p>'}</section><div class="actions"><button type="button" class="ghost" id="training-prev" ${position<=0?'disabled':''}>上一题</button><button type="button" class="ghost" id="training-next" ${position<0||position===filtered.length-1?'disabled':''}>下一题</button><button type="button" class="primary" id="training-retry" ${counts.wrong?'':'disabled'}>重练错题（${counts.wrong}）</button></div>`;
-  const card=$('#training-answer-card'),pageRows=nativePage(filtered,'training:'+record.id+':'+view.filter,card,renderTrainingReview);
+  const card=$('#training-answer-card'),pageRows=nativePage(filtered,'training:'+record.id+':'+view.filter,card,renderTrainingReview,focusedPage);
   card.innerHTML=pageRows.map(row=>`<button type="button" class="training-status-${row.status}" data-training-question="${row.index}" aria-label="${row.roundNumber?'第 '+row.roundNumber+' 题':'明细第 '+(row.index+1)+' 条'}，${{correct:'正确',wrong:'错误',unanswered:'未作答',unrecorded:'未记录'}[row.status]}" aria-pressed="${view.index===row.index}">${row.roundNumber||row.index+1} ${{correct:'✓',wrong:'×',unanswered:'—',unrecorded:'?'}[row.status]}</button>`).join('');
   $('#training-review-back').onclick=closeTrainingReview;
   $$('[data-training-filter]').forEach(button=>button.onclick=()=>{view.filter=button.dataset.trainingFilter;renderTrainingReview()});
@@ -8183,7 +8218,6 @@ async function renderTrainingReview(){
   };
   if(focused)box.querySelector(`[data-training-filter="${focused}"]`)?.focus({preventScroll:true});
   if(focusedQuestion)box.querySelector(`[data-training-question="${focusedQuestion}"]`)?.focus({preventScroll:true});
-  if(focusedPage){const controls=[...box.querySelectorAll('[data-page-control]')].filter(node=>node.getClientRects().length&&!node.disabled);(controls.find(node=>node.dataset.pageControl===focusedPage)||controls.find(node=>node.getAttribute('aria-current')==='page'))?.focus({preventScroll:true})}
   scheduleMathJaxTypesetV56(box);
 }
 async function exportCurrentBank(){try{if(!await loadNativeBanks([activeBank().id]))return;const text=JSON.stringify(serializeBankForCrossExportV53(activeBank()),null,2);$('#export-output').value=text;await download(activeBank().name+'.json',text)}catch(error){platformStatus('导出失败：'+error.message,true);return false}}
