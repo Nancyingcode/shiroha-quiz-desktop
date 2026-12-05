@@ -153,9 +153,9 @@ test('真实页面动态下拉框保留题型筛选、题量联动与紧凑分�
   await page.locator('#practice-limit').getByRole('option', { name: '自定义', exact: true }).click();
   assert.equal(await page.locator('#practice-custom-count').isVisible(), true);
   await page.locator('.nav[data-view="banks"]').click();
-  const size = page.locator('#bank-preview-pager .list-page-size');
+  const size = page.locator('#bank-preview-pager-top .list-page-size');
   assert.equal((await size.boundingBox()).height, 32);
   await size.click();
   await size.getByRole('option', { name: '50 条/页', exact: true }).click();
-  assert.equal(await page.locator('#bank-preview-pager .list-page-size').inputValue(), '50');
+  assert.equal(await size.inputValue(), '50');
 });
