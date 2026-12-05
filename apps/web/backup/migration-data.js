@@ -50,6 +50,7 @@
       && id.length <= MAX_ID_BYTES && (id.length <= MAX_ID_BYTES / 4 || new TextEncoder().encode(id).length <= MAX_ID_BYTES);
   }
 
+  // 迁移校验统一检查各集合的身份，避免重复或非法 ID 在后续映射中覆盖数据。
   function checkUnique(items, getId, label) {
     if (!Array.isArray(items)) {
       throw new Error(`${label}的数据格式不完整。`);
@@ -66,6 +67,7 @@
     }
   }
 
+  // 导入训练记录前核对复盘引用，详情和独立快照都必须能还原对应试题。
   function checkReview(record, index) {
     const { review, details, reviewSummary } = record;
     if ((details != null && (!Array.isArray(details) || details.some((item) => !isObject(item))))
@@ -117,11 +119,13 @@
       throw new Error('AI 接口地址无效，请检查来源电脑的 AI 设置。');
     }
 
+    // 原始地址中的查询或片段分隔符即使没有内容，也不能随迁移传给目标电脑。
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#]/.test(config.endpoint)) {
       throw new Error('请在来源电脑使用不含登录信息、查询参数或片段的 HTTP 或 HTTPS 接口地址，再生成迁移文件。');
     }
   }
 
+  // 通用备份结构通过后再校验换机所需的身份、设置和引用，导出和恢复共用这条边界。
   function validateSnapshot(snapshot) {
     checkAiConfig(snapshot.settings?.aiImportV99);
     const check = globalThis.ShirohaPlatformValidation.validateBackup({ ...snapshot, kind: FULL_KIND });
@@ -143,8 +147,10 @@
     }
 
     checkUnique(snapshot.banks, (bank) => bank.id, '题库');
+
     for (const [index, bank] of snapshot.banks.entries()) {
       checkUnique(bank.questions, (question) => question.id, `第 ${index + 1} 个题库`);
+
       for (const question of bank.questions) {
         if (!globalThis.ShirohaQuizCore.normalizeWebQuestionType(question.type)) {
           throw new Error(`第 ${index + 1} 个题库含不支持的题型。`);
@@ -153,6 +159,7 @@
     }
 
     checkUnique(snapshot.records, (record) => record?.id, '训练记录');
+
     snapshot.records.forEach(checkReview);
     for (const entries of Object.values(snapshot.wrongBook)) {
       checkUnique(entries, (entry) => (typeof entry === 'string' ? entry : entry?.id), '错题本');
@@ -166,10 +173,14 @@
   // 标签和数组索引用于指出坏图所在位置，避免报错时输出用户题干或图片数据。
   function imageMap(snapshot) {
     const images = new Map();
+    // 提取正文中支持的内嵌位图和 Base64 内容，供大小校验与按内容去重。
     const inline = /data:image\/(png|jpe?g|gif|webp|bmp);base64,([A-Za-z0-9+/=]+)/gi;
+    // 匹配完整的位图数据 URL，用于校验 Markdown 链接与附件字段，而不是只认前缀。
     const imageSource = /^data:image\/(?:png|jpe?g|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/i;
+    // 取出可解析的 Markdown 插图地址，确认题干里的图片不依赖来源电脑。
     const markdown = /!\[[^\]\n]{0,120}\]\(([^()\n]*)\)/g;
 
+    // 遍历快照各字段时，错误只带字段类型和位置，避免回显原题和媒体内容。
     function visit(value, location) {
       if (typeof value === 'string') {
         if (value.includes('shiroha-media:')) {
@@ -202,6 +213,7 @@
           }
         }
 
+        // 分别统计全部图片前缀与有效编码，发现前一轮匹配跳过的损坏或不支持格式。
         if (occurrences !== (value.match(/data:image\//gi) || []).length) {
           throw new Error(`${location} 含不支持或损坏的内嵌图片。`);
         }
@@ -214,7 +226,7 @@
       }
 
       if (Object.hasOwn(value, 'images')) {
-        if (!Array.isArray(value.images) || value.images.some((image) => {
+        if (!Array.isArray(value.images) || value.images.some(/* 附件的多个历史地址字段必须表示同一份内嵌数据。 */ (image) => {
           if (!isObject(image)) {
             return true;
           }
@@ -242,6 +254,7 @@
     })) {
       visit(snapshot[key], label);
     }
+
     return images;
   }
 
@@ -263,6 +276,7 @@
     }
   }
 
+  // 预览和导出都要在写入前验证位图字节，结构合法的 Base64 仍可能无法解码。
   async function verifyImages(snapshot, decode = decodeImage) {
     const images = imageMap(portable(snapshot));
     for (const [body, { mime, location }] of images) {
@@ -302,12 +316,15 @@
 
       const name = String(image.sourceName || image.name || image.alt || (`题目图片${index + 1}`));
       const inlineId = safeImageIdV83('web', question.id, index + 1);
+      // 历史内嵌图的占位名不含位图扩展名，去除末尾扩展名后才能匹配原位置。
       const label = image.id === inlineId ? name.replace(/\.(?:png|jpe?g|gif|webp|bmp)$/i, '') : name;
+      // 处理会闭合标签或换行的字符，避免恢复后的图片说明破坏 Markdown 结构。
       const markdown = `![${label.replace(/[\]\r\n]/g, '').slice(0, 120)}](${source})`;
       const marker = `\n【${label}】\n`;
       const padded = `\n${text}\n`;
       if (image.id === inlineId && padded.includes(marker)) {
         text = padded.replace(marker, () => `\n${markdown}\n`).slice(1, -1);
+
         replaced.add(`【${label}】`);
       } else if (!present.has(source)) {
         text = text ? `${text}\n${markdown}` : markdown;
@@ -325,9 +342,9 @@
 
   // 旧完整备份使用跨端题型枚举和分离的题干附件，只补回本端显示需要的两项。
   function legacyBanks(banks) {
-    return banks.map((bank) => ({
+    return banks.map(/* 逐库保留原字段，同库的题目在各自的历史上下文中还原。 */ (bank) => ({
       ...bank,
-      questions: bank.questions.map((question) => {
+      questions: bank.questions.map(/* 逐题核对历史题型，并把分离的附件放回题干。 */ (question) => {
         const type = globalThis.ShirohaQuizCore.normalizeWebQuestionType(question.type);
         if (!type) {
           throw new Error('历史题库的题型不受支持。');
@@ -395,6 +412,7 @@
     return { favoriteQuestions };
   }
 
+  // 换机预览和导出复核只接收完整 JSON，两份学习数据表示一致后才重建快照。
   function readBackup(payload) {
     if (payload?.kind !== FULL_KIND) {
       throw new Error('换机需要 Web 完整备份 JSON。旧 ZIP 和单题库文件请使用普通导入。');
@@ -474,6 +492,7 @@
     return { present, orphans };
   }
 
+  // 按新题库身份合并学习数据表，遇到同键时拒绝覆盖目标电脑已有的学习记录。
   function mergeEntryMap(current, incoming, identities) {
     const result = { ...current };
     for (const [bankId, entries] of Object.entries(incoming)) {
@@ -491,6 +510,7 @@
   // 普通合并会修复题目并重设时间。只借用它为碰撞的库选择名称和 ID，题目保持原始形态。
   function mergedBankIdentities(target, incoming, mergeBanks) {
     const names = (bank) => ({ id: bank.id, name: bank.name, groupName: bank.groupName, questions: [] });
+
     const plan = { banks: target.banks.map(names), crossPlatformMeta: {}, wrongBook: {}, favorites: {}, records: [] };
     mergeBanks(plan, { banks: incoming.banks.map(names), records: [] });
     return plan.banks.slice(target.banks.length);
@@ -522,6 +542,7 @@
     return JSON.parse(JSON.stringify(mapped));
   }
 
+  // 合并模式只构建待写入快照，验证历史来源和目标身份不会串库后再交给原生写入。
   function mergeSnapshot(target, incoming, mergeBanks) {
     validateSnapshot(portable(target));
     validateSnapshot(incoming);
@@ -540,7 +561,7 @@
     }
 
     const identities = Object.create(null);
-    const banks = incoming.banks.map((bank, index) => {
+    const banks = incoming.banks.map(/* 记录分配结果以便同步重映射题库和历史来源。 */ (bank, index) => {
       const { id, name } = allocated[index];
       if (id !== bank.id || name !== bank.name) {
         identities[bank.id] = { id, name };
@@ -577,6 +598,7 @@
     return candidate;
   }
 
+  // 导出沿用完整备份格式，只有从生成结果回读的数据等价时才允许生成迁移文件。
   function createBackup(snapshot, buildFullBackup) {
     const state = portable(snapshot);
     validateSnapshot(state);
@@ -589,6 +611,7 @@
     } catch {
       // 旧占位格式可能无法区分原文和同名图片，此时必须保留原库，并在回读时复核交换表示。
     }
+
     if (!equal(state.banks, restored)) {
       payload.webState = { ...payload.webState, banks: state.banks };
     }
@@ -597,10 +620,12 @@
     return payload;
   }
 
+  // 对比界面用相同的可携带快照口径统计两边数据，排除本机设置和平台绑定。
   function summary(snapshot) {
     const state = portable(snapshot);
     validateSnapshot(state);
     const entries = (byBank) => Object.values(byBank).reduce((total, items) => total + items.length, 0);
+
     return {
       banks: state.banks.length,
       questions: state.banks.reduce((total, bank) => total + bank.questions.length, 0),
