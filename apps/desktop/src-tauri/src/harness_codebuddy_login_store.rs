@@ -23,9 +23,16 @@ pub(super) enum PersistenceState {
 // 队列仅在进程内携带秘密；单一线程持有 Store，退出时通道关闭并释放数据根锁。
 pub(super) enum Job {
     Load(Attempt),
-    Save { revision: u64, secret: SavedSession },
-    Revoke { revision: u64 },
+    Save {
+        revision: u64,
+        secret: SavedSession,
+    },
+    Revoke {
+        revision: u64,
+    },
     MarkRevoked(tokio::sync::oneshot::Sender<Result<()>>),
+    #[cfg(test)]
+    Barrier(tokio::sync::oneshot::Sender<()>),
 }
 
 impl Login {
@@ -305,6 +312,11 @@ fn run_store(
             store = open();
         }
         match job {
+            #[cfg(test)]
+            Job::Barrier(completion) => {
+                // 单一存储线程已处理此前入队的持久化操作，并发布了对应状态。
+                let _ = completion.send(());
+            }
             Job::MarkRevoked(completion) => {
                 // 锁所有权由存储线程确认，不能依据可能已过时的界面错误码写撤销标记。
                 let result = service

@@ -1092,17 +1092,62 @@ mod tests {
     }
 
     const FIXTURE_URL: &str = "https://copilot.tencent.com/login?platform=CLI&state=fixture-state";
+    const ACCOUNT_WAIT_LIMIT: Duration = Duration::from_secs(5);
+    const ACCOUNT_STATUS_INTERVAL: Duration = Duration::from_millis(10);
 
-    async fn settled(service: &Arc<Login>) -> Status {
-        let deadline = Instant::now() + Duration::from_secs(5);
+    fn status_context(status: &Status) -> String {
+        format!(
+            "phase={:?}, revision={}, persistence={:?}, error={:?}",
+            status.phase, status.revision, status.persistence_state, status.persistence_error_code,
+        )
+    }
+
+    async fn settled(service: &Login) -> Status {
+        let deadline = Instant::now() + ACCOUNT_WAIT_LIMIT;
         loop {
             let status = service.status().unwrap();
             if !status.busy {
                 return status;
             }
-            assert!(Instant::now() < deadline, "账户操作未收敛");
-            tokio::task::yield_now().await;
+            assert_ne!(
+                status.persistence_state,
+                PersistenceState::CleanupRequired,
+                "账户清理需要重试：{}",
+                status_context(&status),
+            );
+            assert!(
+                Instant::now() < deadline,
+                "账户操作未收敛：{}",
+                status_context(&status),
+            );
+            // yield_now 可立即再次运行；停放等待者，让存储和认证线程有机会推进。
+            tokio::time::sleep(ACCOUNT_STATUS_INTERVAL).await;
         }
+    }
+
+    fn store_barrier(service: &Login) -> tokio::sync::oneshot::Receiver<()> {
+        let (completion, finished) = tokio::sync::oneshot::channel();
+        service
+            .inner
+            .lock()
+            .unwrap()
+            .store
+            .as_ref()
+            .unwrap()
+            .send(Job::Barrier(completion))
+            .unwrap();
+        finished
+    }
+
+    async fn status_after_store(service: &Login, stage: &str) -> Status {
+        let result = tokio::time::timeout(ACCOUNT_WAIT_LIMIT, store_barrier(service)).await;
+        let status = service.status().unwrap();
+        assert!(
+            matches!(result, Ok(Ok(()))) && !status.busy,
+            "{stage}未收敛：store={result:?}, {}",
+            status_context(&status),
+        );
+        status
     }
 
     #[test]
@@ -1313,14 +1358,17 @@ mod tests {
                 std::env::temp_dir().join(format!("shiroha-codebuddy-login-{}", Uuid::new_v4()));
             let provider = Arc::new(Mutex::new(crate::credentials::FakeProvider::default()));
             let service = Login::open_with_provider(&root, provider.clone());
-            let initial = settled(&service).await;
-            service
-                .control(Control::Login {
-                    revision: initial.revision,
-                    remember: true,
-                })
-                .unwrap();
-            let saved = settled(&service).await;
+            let initial = status_after_store(&service, "初始加载").await;
+            assert_eq!(initial.phase, Phase::SignedOut);
+            // 这个用例验证已认证账户的持久化与撤销。模拟浏览器登录的计时走独立用例。
+            let finish_saved_login = |revision| {
+                let attempt = service.start_remembered(revision, true).unwrap();
+                service.finish(&attempt, Ok(session())).unwrap();
+            };
+            finish_saved_login(initial.revision);
+            let saved = status_after_store(&service, "首次保存").await;
+            assert_eq!(saved.persistence_state, PersistenceState::Saved);
+            assert!(!provider.lock().unwrap().values.is_empty());
             service
                 .inner
                 .lock()
@@ -1332,23 +1380,27 @@ mod tests {
             let mut lease = service
                 .lease(saved.revision, Arc::new(AtomicBool::new(false)))
                 .unwrap();
-            assert!(lease
-                .model(json!({}), &AtomicBool::new(false))
-                .await
-                .is_err());
+            assert_eq!(
+                lease
+                    .model(json!({}), &AtomicBool::new(false))
+                    .await
+                    .unwrap_err()
+                    .code,
+                "codebuddy_auth_expired"
+            );
             drop(lease);
-            let expired = settled(&service).await;
+            let expired = status_after_store(&service, "授权失效撤销").await;
             assert_eq!(expired.phase, Phase::Expired);
             assert!(provider.lock().unwrap().values.is_empty());
-            service
-                .control(Control::Login {
-                    revision: expired.revision,
-                    remember: true,
-                })
-                .unwrap();
-            settled(&service).await;
+            finish_saved_login(expired.revision);
+            let saved_again = status_after_store(&service, "再次保存").await;
+            assert_eq!(saved_again.persistence_state, PersistenceState::Saved);
+            assert!(!provider.lock().unwrap().values.is_empty());
             service.invalidate_for_restore().await.unwrap();
-            assert_eq!(settled(&service).await.phase, Phase::SignedOut);
+            assert_eq!(
+                status_after_store(&service, "数据恢复撤销").await.phase,
+                Phase::SignedOut
+            );
             assert!(provider.lock().unwrap().values.is_empty());
             service.close_store_for_test();
             drop(service);
@@ -1420,9 +1472,18 @@ mod tests {
                 "未释放系统写入前只能承诺内存已阻断，不能承诺清理已完成"
             );
             assert!(!service.execution_status().unwrap().signed_in);
+            let mut completion = store_barrier(&service);
+            assert!(matches!(
+                completion.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+            ));
             release.send(()).unwrap();
+            tokio::time::timeout(ACCOUNT_WAIT_LIMIT, completion)
+                .await
+                .expect("凭据存储线程未完成撤销")
+                .expect("凭据存储线程退出");
             assert_eq!(
-                settled(&service).await.persistence_state,
+                service.status().unwrap().persistence_state,
                 PersistenceState::None
             );
             assert!(base.lock().unwrap().values.is_empty());
