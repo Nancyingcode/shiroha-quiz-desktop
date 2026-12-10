@@ -4,6 +4,66 @@
   const i18n = globalThis.ShirohaI18n;
   const engineVersion = '7.0.0';
 
+  // 7.0.0 初始化失败时不会返回 Worker 句柄，由同一个 Blob Worker 发送终态后自行退出。
+  // 上游能在初始化失败后释放 Worker，且两端缺件重试回归通过时，可移除此引导层。
+  // 上游在初始化失败时自行释放 Worker 后，可移除此引导代码。
+  function createWorkerUrl(workerPath) {
+    const source = JSON.stringify(new URL(workerPath, window.location.href).href);
+    const bootstrap = `
+      const send = self.postMessage.bind(self);
+      const initialization = new Set(['load', 'loadLanguage', 'initialize']);
+      let failed = false;
+      self.postMessage = (message, ...args) => {
+        if (failed) { return; }
+        send(message, ...args);
+        if (message.status === 'reject' && initialization.has(message.action)) {
+          failed = true;
+          self.close();
+        }
+      };
+      try {
+        self.importScripts(${source});
+      } catch (error) {
+        self.addEventListener('message', ({ data: { jobId, workerId, action } }) => {
+          send({ jobId, workerId, action, status: 'reject', data: String(error) });
+          self.close();
+        }, { once: true });
+      }
+    `;
+    return URL.createObjectURL(new Blob([bootstrap], { type: 'application/javascript' }));
+  }
+
+  // 保持来源内进度的所有权，防止失败来源在备用来源初始化期间继续更新界面。
+  async function initializeWorker(api, lang, source, logger) {
+    const workerUrl = createWorkerUrl(source.workerPath);
+    let failed = false;
+    try {
+      return await new Promise(
+        // 库的初始化 Promise 可能保持挂起，错误回调也需要解除页面等待。
+        (resolve, reject) => {
+          const onFailure = (error) => {
+            failed = true;
+            reject(error);
+          };
+
+          api.createWorker(lang, 1, {
+            workerPath: workerUrl,
+            workerBlobURL: false,
+            corePath: source.corePath,
+            langPath: source.langPath,
+            logger: (progress) => {
+              if (!failed) { logger(progress); }
+            },
+
+            errorHandler: onFailure,
+          }).then(resolve, onFailure);
+        },
+      );
+    } finally {
+      URL.revokeObjectURL(workerUrl);
+    }
+  }
+
   // 为当前导入页面绑定 PDF 读取、状态提示和工作器日志。
   function create({
     pdf,
@@ -122,9 +182,7 @@
           if (typeof api?.createWorker !== 'function') { throw new Error('Tesseract.js 未初始化'); }
 
           // 7.0.0 的模型初始化失败可能只通知 errorHandler；保留可重试的失败终态。
-          const worker = await new Promise((resolve, reject) => {
-            api.createWorker(lang, 1, { workerPath: c.workerPath, corePath: c.corePath, langPath: c.langPath, logger, errorHandler: reject }).then(resolve, reject);
-          });
+          const worker = await initializeWorker(api, lang, c, logger);
           return { worker, mode: c.name };
         } catch (err) {
           lastErr = err;
@@ -188,7 +246,7 @@
         const pdf = await loadingTask.promise;
         const maxPages = Math.min(pdf.numPages, pageLimit);
         const ready = createOcrWorker(lang, (m) => {
-          if (!cancelled() && m && m.status) { setOcrStatus(`OCR ${m.status}${Number.isFinite(m.progress) ? ` ${Math.round(m.progress * 100)}%` : ''}`, 'warn'); }
+          if (run.running && !cancelled() && m && m.status) { setOcrStatus(`OCR ${m.status}${Number.isFinite(m.progress) ? ` ${Math.round(m.progress * 100)}%` : ''}`, 'warn'); }
         }, cancelled).then(async (created) => {
           // 初始化期间无法取得 Worker 句柄；取消后由原轮次释放迟到的句柄。
           if (cancelled()) { await created?.worker.terminate();return; }

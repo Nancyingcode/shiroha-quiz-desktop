@@ -322,7 +322,25 @@ impl Store {
         Ok(value)
     }
     pub fn summary(&self) -> Result<Option<Value>> {
-        let Some(mut snapshot) = self.read_raw()? else {
+        // 只将列表所需的 JSON 值读入 Rust，避免启动和跨窗刷新重建正文及复盘数据。
+        // 非法 JSON 原样交给快照组装器，以保留当前损坏数据的错误处理。
+        let entries = self.select_entries(
+            "SELECT category, id, CASE
+                WHEN category GLOB 'questions:*' AND json_valid(payload) THEN
+                    json_object('id', payload -> '$.id', 'type', payload -> '$.type',
+                                'number', payload -> '$.number')
+                WHEN category = 'records' AND json_valid(payload) THEN
+                    CASE json_type(payload) WHEN 'object' THEN
+                        (SELECT json_group_object(field.key, payload -> field.fullkey)
+                         FROM json_each(payload) AS field
+                         WHERE field.key IN ('id','mode','name','bankName','date','total','answered',
+                            'correct','wrong','accuracy','score','totalScore','passScore','passed',
+                            'duration','scopeType','reviewSummary'))
+                    ELSE payload END
+                ELSE payload END
+             FROM entries",
+        )?;
+        let Some(mut snapshot) = Self::assemble_snapshot(entries)? else {
             return Ok(None);
         };
         for bank in snapshot["banks"]
@@ -336,38 +354,13 @@ impl Store {
                 *question = json!({"id":question["id"],"type":question["type"],"number":question["number"],"question":"","options":[],"answer":[]});
             }
         }
-        for record in snapshot["records"]
-            .as_array_mut()
+        if snapshot["records"]
+            .as_array()
             .ok_or_else(|| Error::new("corrupt_data"))?
+            .iter()
+            .any(|record| !record.is_object())
         {
-            let source = record
-                .as_object()
-                .ok_or_else(|| Error::new("corrupt_data"))?;
-            let mut summary = Map::new();
-            for key in [
-                "id",
-                "mode",
-                "name",
-                "bankName",
-                "date",
-                "total",
-                "answered",
-                "correct",
-                "wrong",
-                "accuracy",
-                "score",
-                "totalScore",
-                "passScore",
-                "passed",
-                "duration",
-                "scopeType",
-                "reviewSummary",
-            ] {
-                if let Some(value) = source.get(key) {
-                    summary.insert(key.into(), value.clone());
-                }
-            }
-            *record = Value::Object(summary);
+            return Err(Error::new("corrupt_data"));
         }
         Ok(Some(snapshot))
     }
@@ -779,14 +772,17 @@ impl Store {
             .optional()?)
     }
     fn entries(&self) -> Result<Entries> {
-        let mut statement = self
-            .connection
-            .prepare("SELECT category,id,payload FROM entries")?;
+        self.select_entries("SELECT category,id,payload FROM entries")
+    }
+    fn select_entries(&self, sql: &str) -> Result<Entries> {
+        let mut statement = self.connection.prepare(sql)?;
         let rows = statement.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
         Ok(rows.collect::<std::result::Result<Entries, _>>()?)
     }
     fn read_raw(&self) -> Result<Option<Value>> {
-        let entries = self.entries()?;
+        Self::assemble_snapshot(self.entries()?)
+    }
+    fn assemble_snapshot(entries: Entries) -> Result<Option<Value>> {
         if entries.is_empty() {
             return Ok(None);
         }

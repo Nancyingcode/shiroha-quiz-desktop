@@ -81,7 +81,13 @@ function ocrFixture({
     }),
     pdfDocumentOptions: (data) => ({ data }),
   };
-  const context = vm.createContext({ document, Uint8Array });
+  const context = vm.createContext({
+    document,
+    Uint8Array,
+    Blob,
+    URL,
+    location: { href: 'http://127.0.0.1/' },
+  });
   context.window = context;
   context.Tesseract = {
     createWorker: async (_lang, _mode, options) => {
@@ -117,12 +123,14 @@ test('failed OCR releases canvas, worker and PDF without losing the failure stat
 
 test('本地模型初始化仅通知 errorHandler 时显示错误，修复后可重试', async () => {
   let attempts = 0;
+  let failedSourceProgress;
   const { session, elements } = ocrFixture({
     allowCdn: false,
     async beforeReady(options) {
       assert.equal(options.langPath, './libs/ocr/lang');
       attempts += 1;
       if (attempts === 1) {
+        failedSourceProgress = options.logger;
         options.errorHandler('failed to load eng.traineddata');
         await new Promise(() => {});
       }
@@ -131,10 +139,42 @@ test('本地模型初始化仅通知 errorHandler 时显示错误，修复后可
   });
   await session.startPdfOcrImport();
   assert.match(elements['ocr-status'].textContent, /failed to load eng.traineddata/);
+  failedSourceProgress({ status: 'loading language traineddata', progress: 0.5 });
+  assert.match(elements['ocr-status'].textContent, /failed to load eng.traineddata/);
   assert.equal(session.isRunning(), false);
   assert.equal(attempts, 1);
   await session.startPdfOcrImport();
   assert.match(session.currentOcrText(), /retry result/);
+});
+
+test('失败 OCR 来源的迟到进度不覆盖正在初始化的备用来源', async () => {
+  const fallbackStarted = Promise.withResolvers();
+  const finishFallback = Promise.withResolvers();
+  let failedSourceProgress;
+  const { session, elements } = ocrFixture({
+    allowCdn: true,
+    async beforeReady(options) {
+      if (options.langPath === './libs/ocr/lang') {
+        failedSourceProgress = options.logger;
+        options.errorHandler('local model failed');
+        await new Promise(() => {});
+      }
+      options.logger({ status: 'fallback progress' });
+      fallbackStarted.resolve();
+      await finishFallback.promise;
+    },
+    recognize: async () => ({ data: { text: 'fallback result' } }),
+  });
+  const running = session.startPdfOcrImport();
+  await fallbackStarted.promise;
+  try {
+    failedSourceProgress({ status: 'obsolete local progress' });
+    assert.match(elements['ocr-status'].textContent, /fallback progress/);
+  } finally {
+    finishFallback.resolve();
+    await running;
+  }
+  assert.match(session.currentOcrText(), /fallback result/);
 });
 
 test('取消加载中的 OCR 后可立即重试，迟到的旧 Worker 会释放', async () => {

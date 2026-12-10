@@ -61,6 +61,7 @@ jobs:
           COMMITLINT_TO: ${{ github.event.pull_request.head.sha }}
         run: pnpm run commitlint --from "$env:COMMITLINT_FROM" --to "$env:COMMITLINT_TO" --verbose
       - run: pnpm run typecheck
+      - run: pnpm run check:document-vendors
       - name: CI lint
         env:
           GITHUB_TOKEN: ${{ github.token }}
