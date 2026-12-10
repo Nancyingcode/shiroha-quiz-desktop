@@ -1332,12 +1332,19 @@ async function dualFileImportSmoke(page, useRegressionFiles = false) {
   await page.locator('body[data-storage-state="ready"]').waitFor();
   await page.locator('.nav[data-view="import"]').click();
   await page.locator('#import-strategy').selectOption('auto');
+  await page.locator('#dual-match-mode').selectOption('auto');
   await page.locator('#import-save-mode-v59').selectOption('new');
-  await page.locator('#dual-load-sample-btn').click();
+  const fixtures = new URL('../../../test/dual-platform/fixtures/', import.meta.url);
   if (useRegressionFiles) {
-    const fixtures = new URL('../../../test/dual-platform/fixtures/', import.meta.url);
-    await page.locator('#dual-question-text').fill(await readFile(new URL('import-fidelity-questions.txt', fixtures), 'utf8'));
-    await page.locator('#dual-answer-text').fill(await readFile(new URL('import-fidelity-answers.txt', fixtures), 'utf8'));
+    await page.locator('#dual-question-file').setInputFiles(fileURLToPath(new URL('import-fidelity-questions.txt', fixtures)));
+    await page.locator('#dual-answer-file').setInputFiles(fileURLToPath(new URL('import-fidelity-answers.txt', fixtures)));
+    await page.waitForFunction(() => {
+      const questions = /** @type {HTMLTextAreaElement|null} */ (document.querySelector('textarea#dual-question-text'));
+      const answers = /** @type {HTMLTextAreaElement|null} */ (document.querySelector('textarea#dual-answer-text'));
+      return questions?.value.includes('偶数') && answers?.value.includes('正确');
+    });
+  } else {
+    await page.locator('#dual-load-sample-btn').click();
   }
   await page.locator('#import-bank-name').fill(bankName);
   await page.locator('#parse-dual-import-btn').click();
@@ -1345,6 +1352,13 @@ async function dualFileImportSmoke(page, useRegressionFiles = false) {
   const previewAnswers = await page.locator('#import-preview tbody tr td:nth-child(6)').allTextContents();
   const answers = useRegressionFiles ? [['A'], ['A', 'C', 'H'], ['A']] : [['B'], ['A'], ['A', 'B', 'C']];
   assert.deepEqual(previewAnswers, answers.map((answer) => answer.join('')));
+  if (useRegressionFiles) {
+    const report = await page.locator('#import-summary .import-report').innerText();
+    assert.match(report, /实际采用：按题型分组 \+ 组内题号对应/);
+    assert.match(report, /答案候选：答案表提取3条\/质量360/);
+    assert.match(report, /按题型分组 \+ 组内题号对应3题\/缺答案0\/质量300/);
+  }
+
   await page.locator('#dual-confirm-import-btn').click();
   await page.locator('#active-bank-select option').filter({ hasText: bankName }).waitFor({ state: 'attached' });
   await page.reload();
@@ -1361,10 +1375,10 @@ async function dualFileImportSmoke(page, useRegressionFiles = false) {
   assert.ok(savedQuestions);
   assert.deepEqual(savedQuestions.map((question) => question.answer), answers);
   if (useRegressionFiles) {
-    const [, evenNumbers] = savedQuestions;
-    assert.equal(evenNumbers.options.length, 8);
-    assert.equal(evenNumbers.analysis, '答案：ACH。二、四和十二均能被二整除。');
-    assert.match(evenNumbers.question, /\| 分类 \| 定义 \|\n\| --- \| --- \|\n\| 偶数 \| 能被二整除 \|/);
+    const expected = JSON.parse(await readFile(new URL('import-fidelity-expected.json', fixtures), 'utf8'));
+    assert.deepEqual(savedQuestions.map((item) => ({
+      type: item.type, question: item.question, options: item.options, answer: item.answer, analysis: item.analysis,
+    })), expected);
   }
   return { previewAnswers, savedAfterReload: true };
 }

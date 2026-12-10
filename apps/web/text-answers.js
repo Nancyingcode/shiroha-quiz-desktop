@@ -2,7 +2,42 @@
 (() => {
   'use strict';
 
+  /** @typedef {{ number: string, group: string, answer: string[], raw: string, explicitAnalysis?: string }} AnswerEntry */
+  /** @typedef {Map<string, AnswerEntry | null>} AnswerNumberIndex */
+  /** @typedef {(line: string) => string[]} SplitAnswer */
+  /**
+   * @typedef {object} AnswerParseRules
+   * @property {SplitAnswer} splitAnswer
+   * @property {SplitAnswer} splitTextAnswer
+   * @property {(line: string) => string} getHeadingType
+   * @property {(line: string) => boolean} isImportNoiseLine
+   */
+  /**
+   * @typedef {object} AnswerMatchRules
+   * @property {(group: string) => string} normGroup
+   * @property {(value: string) => boolean} isRawJudgeSymbolAnswer
+   * @property {(value: string) => boolean} isJudgeSymbolAnswer
+   */
+  /**
+   * @typedef {object} SourceNumberRules
+   * @property {AnswerParseRules['getHeadingType']} getHeadingType
+   * @property {AnswerParseRules['isImportNoiseLine']} isImportNoiseLine
+   * @property {(line: string) => boolean} isOptionLine
+   * @property {(line: string) => boolean} isAnswerLine
+   * @property {(line: string) => boolean} isAnalysisLine
+   * @property {(line: string) => {number: number} | null} getNumberedTypeQuestionLineV592
+   * @property {(line: string) => {number: string} | null} getNumberedTypeQuestionHeader
+   */
+  /**
+   * @typedef {object} AnswerMatchQuestion
+   * @property {string} [type]
+   * @property {string} [category]
+   * @property {string} [group]
+   * @property {ReadonlyArray<{key: string | number}>} [options]
+   */
+
   // 只有答案数量等于区间题量时，才能按区间展开对应题号。
+  /** @param {string} line */
   function parseAnswerRange(line) {
     // 1-10：D A A B C D A C B D
     const range = line.match(/^\s*(\d+)\s*[-~—至到]\s*(\d+)\s*[:：]\s*(.+)$/);
@@ -18,6 +53,10 @@
   }
 
   // 保留一行内多组题号和答案的匹配顺序，供调用方判断是否成立。
+  /**
+   * @param {string} line
+   * @param {RegExp} pattern
+   */
   function collectAnswerPairs(line, pattern) {
     const pairs = [];
     let match;
@@ -29,6 +68,7 @@
   }
 
   // 先解析紧凑字母答案表，缺少足够的匹配证据时再尝试通用答案表。
+  /** @param {string} line */
   function parseAnswerPairs(line) {
     // 一行多个：1B 2C 3B ... / 1.D 2.A 3.A 4.B 5.C
     // v58.1：优先识别“题号 + 字母答案”的紧凑答案表，避免把 28 B 误拆成 2:8。
@@ -44,6 +84,11 @@
   }
 
   // 识别单条答案或待续的题号；只识别到题号时将答案标为空。
+  /**
+   * @param {string} line
+   * @param {SplitAnswer} splitAnswer
+   * @param {string} pendingNumber
+   */
   function parseSingleAnswerLine(line, splitAnswer, pendingNumber) {
     // 第1题：D / 1. D / 1 答案：A、C、D
     const one = line.match(/^\s*(?:第\s*)?(\d+)\s*(?:题)?\s*[.、．:：]?\s*(?:答案|正确答案|参考答案|标准答案|参考要点|答题要点)?\s*[:：]?\s*(.+?)\s*$/);
@@ -85,6 +130,13 @@
   const embeddedAnswer = /\d{1,4}\s*(?:题)?\s*[.、．:：]?\s*(?:[【[]\s*(?:正确答案|参考答案|标准答案|答案)\s*[】\]]|(?:正确答案|参考答案|标准答案|答案)\s*[:：])/;
 
   // 解析只紧随其所属条目，遇到下一答案、题型或栏目即交回外层处理。
+  /**
+   * @param {string[]} lines
+   * @param {number} start
+   * @param {string} firstLine
+   * @param {AnswerParseRules} rules
+   * @param {boolean} [numberedSection]
+   */
   function readAnalysisBody(lines, start, firstLine, rules, numberedSection = false) {
     const body = firstLine ? [firstLine] : [];
     let next = start;
@@ -108,6 +160,12 @@
   }
 
   // 集中解析通过明确题号回查，跨分组重号、无对应答案时保留未绑定状态。
+  /**
+   * @param {string[]} lines
+   * @param {number} start
+   * @param {AnswerNumberIndex} uniqueByNumber
+   * @param {AnswerParseRules} rules
+   */
   function readNumberedAnalyses(lines, start, uniqueByNumber, rules) {
     let index = start;
     while (index < lines.length) {
@@ -130,6 +188,14 @@
   }
 
   // 空标签后的纯编号列表也可能是集中解析，只有后面出现新答案、步骤连续且未指向其他已答题时才归入当前题。
+  /**
+   * @param {string[]} lines
+   * @param {number} start
+   * @param {number} end
+   * @param {AnswerEntry} entry
+   * @param {AnswerNumberIndex} uniqueByNumber
+   * @param {AnswerParseRules} rules
+   */
   function isLocalStepList(lines, start, end, entry, uniqueByNumber, rules) {
     const following = parseSingleAnswerLine(lines[end] || '', rules.splitAnswer, '');
     if (!following?.answer || !following.number || uniqueByNumber.has(following.number)) {
@@ -154,6 +220,14 @@
   }
 
   // OCR 可能将标签、正文和续行打散；仅首条明确标签与紧邻的一条答案建立关联。
+  /**
+   * @param {AnswerEntry} entry
+   * @param {string[]} lines
+   * @param {number} index
+   * @param {string | null} inlineBody
+   * @param {AnswerParseRules} rules
+   * @param {AnswerNumberIndex} uniqueByNumber
+   */
   function attachFollowingAnalysis(entry, lines, index, inlineBody, rules, uniqueByNumber) {
     let firstLine = inlineBody;
     let start = index + 1;
@@ -183,6 +257,10 @@
   }
 
   // 按分组保留答案和原始输入，题号单独成行时等待随后出现的答案。
+  /**
+   * @param {string} normalizedText
+   * @param {AnswerParseRules} rules
+   */
   function parseAnswerEntries(normalizedText, rules) {
     const {
       isImportNoiseLine,
@@ -191,12 +269,19 @@
       splitTextAnswer,
     } = rules;
     const lines = normalizedText.split('\n').map((line) => line.trim()).filter(Boolean);
+    /** @type {AnswerEntry[]} */
     const entries = [];
     // 单独的集中解析只有题号；同号的答案无论分组如何都不能在这种格式下唯一定位。
+    /** @type {AnswerNumberIndex} */
     const uniqueByNumber = new Map();
     let group = '';
     let pendingNumber = '';
     // 先尝试客观题答案，失败后保留可识别的文本答案。
+    /**
+     * @param {string | number} number
+     * @param {string} answer
+     * @param {string} [entryGroup]
+     */
     const push = (number, answer, entryGroup = group) => {
       const choices = splitAnswer(answer);
       const finalAnswer = choices.length ? choices : splitTextAnswer(answer);
@@ -271,11 +356,19 @@
     return entries;
   }
 
+  /** @param {AnswerEntry} entry */
   function isAmbiguousF(entry) {
     return entry.answer?.length === 1 && String(entry.answer[0]).toUpperCase() === 'F';
   }
 
   // 重号先按题型分组找答案，再按已有答案结构择优，最后按模式决定是否回退。
+  /**
+   * @template {AnswerEntry} T
+   * @param {readonly T[]} candidates
+   * @param {AnswerMatchQuestion} question
+   * @param {string} mode
+   * @param {AnswerMatchRules} rules
+   */
   function findNumberedAnswer(candidates, question, mode, rules) {
     const { normGroup, isRawJudgeSymbolAnswer, isJudgeSymbolAnswer } = rules;
     let hit = null;
@@ -315,6 +408,7 @@
   }
 
   // 识别看似带题号的答案或解析行，避免误计为正文中的新题。
+  /** @param {string} line */
   function isSourceAnswerEntryLine(line) {
     const raw = String(line || '').trim();
     // 匹配题号后显式标注答案、参考答案或解析的行。
@@ -331,6 +425,10 @@
   }
 
   // 排除章节、选项和答案后再识别原文题号，缺少明确题号时返回零。
+  /**
+   * @param {string} line
+   * @param {SourceNumberRules} rules
+   */
   function sourceQuestionNumberFromLine(line, rules) {
     const raw = String(line || '').trim();
     const isNotQuestion = !raw || rules.isOptionLine(raw) || rules.isAnswerLine(raw)
@@ -357,7 +455,8 @@
     return match ? Number(match[1]) || 0 : 0;
   }
 
-  globalThis.ShirohaTextAnswers = Object.freeze({
+  const api = Object.freeze({
     parseAnswerEntries, findNumberedAnswer, sourceQuestionNumberFromLine,
   });
+  /** @type {typeof globalThis & { ShirohaTextAnswers?: typeof api }} */ (globalThis).ShirohaTextAnswers = api;
 })();

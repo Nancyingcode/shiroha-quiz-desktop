@@ -75,7 +75,7 @@ export async function hasPassedBaseline(options) {
       const result = /** @type {{ jobs?: WorkflowJob[] }} */ (await jobs.json());
       const checked = (result.jobs ?? []).some((job) => {
         // 旧 push 仍可能是 PR 的目标提交，相关运行记录过期后可移除其 job 和步骤名兼容。
-        const runsLint = job.name === 'web-checks' || job.name === 'checks';
+        const runsLint = ['web-checks / web-checks', 'web-checks', 'checks'].includes(job.name);
         if (!runsLint || job.conclusion !== 'success') { return false; }
         return job.steps?.some((step) => {
           const historicalLint = job.name === 'checks' && step.name === 'Run npm run lint';

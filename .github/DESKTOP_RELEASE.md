@@ -30,7 +30,7 @@ Get-FileHash -Algorithm SHA256 '.\Shiroha-Quiz_0.1.0_windows-x64-setup.exe'
 
 以下命令是操作说明，不表示本次实现已经创建标签、推送或发布。应先获得相应授权并固定候选提交。
 
-1. 将工作流与脚本合入并推送到仓库；手动运行入口要求工作流存在于默认分支。推送 `main` 仍会触发既有 Pages 部署，须同时核对 Web 发布授权。
+1. 将工作流与脚本合入并推送到仓库；手动运行入口要求工作流存在于默认分支。推送 `main` 后，通过 Web 检查的同一提交将触发 Pages 部署，须同时核对 Web 发布授权。
 2. 将桌面版本同步到 `apps/desktop/package.json`、`src-tauri/tauri.conf.json`、`Cargo.toml` 与 `Cargo.lock` 中的应用包；JS 依赖一致性由 pnpm 冻结安装保证。
 3. 对最终候选完成项目检查和适用验收，提交后再创建标签。标签只能是 `desktop-v<major>.<minor>.<patch>`，禁止多余前导零；当前流程始终保留预发布属性。
 4. 经授权后使用 SSH 远程推送该标签。示例：
@@ -53,7 +53,7 @@ gh workflow run desktop-release.yml --repo Nancyingcode/shiroha-quiz-desktop --r
 
 ## 检查与草稿
 
-`Windows desktop checks` 在两个 `windows-2025` runner 上并行检查同一提交。两者使用 Node.js 24.17.0 并按锁文件安装依赖。`web-checks` 运行类型检查和 lint，并测试桌面脚本、共享逻辑、浏览器页面和 WebDAV。`native-checks` 使用 Rust 1.99.1 检查默认和 `native-test` 两种配置，并构建 Windows x64 制品。汇总作业 `checks` 要求两者都成功，Release 工作流才会创建草稿。
+Windows 检查和发布草稿共用两个 `windows-2025` 检查流程，并行验证同一提交。两者使用 Node.js 24.17.0 并按锁文件安装依赖。[Web 检查](workflows/web-checks.yml)运行类型检查和 lint，并测试桌面脚本、共享逻辑、浏览器页面和 WebDAV。[原生检查](workflows/native-checks.yml)使用 Rust 1.99.1 检查默认和 `native-test` 两种配置，并构建 Windows x64 制品。Windows 的汇总作业和 Release 的草稿作业均要求这两项成功。
 
 原生作业通过 `pnpm run build --target x86_64-pc-windows-msvc` 编译一次发行 EXE，再依次执行 `pnpm run bundle:nsis`、`pnpm run bundle:offline` 生成两种安装包。仅发布流程收集这三份文件。独立 EXE 在打包器修改安装类型标记前另存，普通安装包在离线打包覆盖同名文件前另存。原生作业可以在 Web 检查结束前上传本次 Actions 制品。
 
