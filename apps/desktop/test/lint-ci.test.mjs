@@ -252,6 +252,7 @@ test('a baseline requires the matching successful push job and its full lint ste
     }),
   });
   assert.equal(await baseline([webJob, summary]), true);
+  assert.equal(await baseline([{ ...webJob, name: 'web-checks / web-checks' }, summary]), true);
   assert.equal(await baseline([{ ...summary, steps: [lintStep] }]), true);
   assert.equal(await baseline([{ ...summary, steps: [historicalStep] }]), true);
   assert.equal(await baseline([summary]), false);

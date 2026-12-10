@@ -24,6 +24,7 @@ node --test test/dual-platform/business.test.cjs test/dual-platform/format.test.
 | 同文件的固定 PNG | 同一 1×1 PNG 重复引用 | 题干、选项、解析、结构化 images、错题历史快照、收藏元信息、历史记录都有引用；原生 ZIP 当前仅 1 份共享结构化资产，解压字节必须等于固定 Base64；不代表大图/扫描页性能 |
 | 同文件的 `androidBackup()` | 1 库 1 多空题、1 张图片、各 1 条错题/收藏/学习记录 | version 3、schemaVersion 3、crossPlatformSchemaVersion 1，图片 `assets/pixel.png`；Web 读取与再导出需保留 ID、多空别名/作答、4 分得分、错题计数和收藏时间 |
 | [dual-questions.txt](./dual-questions.txt) 与 [dual-answers.txt](./dual-answers.txt) | 分离的 3 题题目/答案文本；单选、多选、判断均从题号 1 开始 | 分组/题号/自动三种匹配得到 A、AC、A，题目原输入仍无答案；用于纯文本解析和双文件导入计时对照 |
+| [import-fidelity-questions.txt](./import-fidelity-questions.txt) 与 [import-fidelity-answers.txt](./import-fidelity-answers.txt) | 同号不同题型的 3 道题，含八选项、多行表格题干及续行解析 | HTTP、本地 HTML 和 WebView2 共用[保存重载预期](./import-fidelity-expected.json) |
 | [material.txt](./material.txt) | 共享植树材料和 2 道单选题 | 材料分别绑定到两题，答案 A/B、选项独立；用于材料解析和导入计时对照 |
 
 所有文字、ID、时间及 PNG 内容固定。PNG 通过 `PNG_BASE64` 解码成 bytes，不访问网络；测试生成的 ZIP 留在内存，不提交带动态 ZIP 时间戳的二进制。`webState()`/`androidBackup()` 每次生成独立输入；预期由手写题意、字段和常量定义，不用 `normalizeQuestion()` 的有损结果反向生成预期。性能测量应记录调用、机器、版本、样本字节数和多轮耗时；本组仅做正确性验证，没有生成启动/导入/保存性能结论。PDF、扫描中文 OCR 和大文件留给 E1/E3。

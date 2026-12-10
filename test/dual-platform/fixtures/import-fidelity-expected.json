@@ -1,0 +1,32 @@
+[
+  {
+    "type": "single",
+    "question": "一加一等于多少？",
+    "options": [{ "key": "A", "text": "二" }, { "key": "B", "text": "三" }],
+    "answer": ["A"],
+    "analysis": ""
+  },
+  {
+    "type": "multiple",
+    "question": "下列哪些是偶数？\n【DOCX表格开始】\n| 分类 | 定义 |\n| --- | --- |\n| 偶数 | 能被二整除 |\n【DOCX表格结束】",
+    "options": [
+      { "key": "A", "text": "二" },
+      { "key": "B", "text": "三" },
+      { "key": "C", "text": "四" },
+      { "key": "D", "text": "五" },
+      { "key": "E", "text": "七" },
+      { "key": "F", "text": "九" },
+      { "key": "G", "text": "十一" },
+      { "key": "H", "text": "十二" }
+    ],
+    "answer": ["A", "C", "H"],
+    "analysis": "答案：ACH。二、四和十二均能被二整除。"
+  },
+  {
+    "type": "judge",
+    "question": "一加一等于二。（ ）",
+    "options": [{ "key": "A", "text": "正确" }, { "key": "B", "text": "错误" }],
+    "answer": ["A"],
+    "analysis": ""
+  }
+]

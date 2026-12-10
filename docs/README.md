@@ -40,6 +40,7 @@
 
 ## 工程与发布
 
+- [项目技术升级路线图](./superpowers/specs/2026-12-10-project-technology-roadmap.md) · [实施计划与验证记录](./superpowers/plans/2026-12-10-project-technology-upgrades.md)
 - [Windows 桌面端跨电脑数据迁移设计](./superpowers/specs/2026-12-02-desktop-data-migration.md) · [实施计划](./superpowers/plans/2026-12-02-desktop-data-migration.md)
 - [Windows 桌面多窗口与共享题库设计](./superpowers/specs/2026-12-02-desktop-multi-window.md) · [实施计划](./superpowers/plans/2026-12-02-desktop-multi-window.md)
 - [PDF.js、Tesseract.js 与 MathJax 离线资源清单及逐项升级验证](./universal/web-document-vendors.md)

@@ -4117,9 +4117,7 @@ test('导入查找替换发出一次原文编辑事件并使旧表格来源失�
   assert.equal(await preview.getByText('表格旧题', { exact: true }).count(), 0);
 });
 
-test('双文件实际导入保留组内重号、预览策略与保存答案', async (t) => {
-  const page = await pageFor(t, JSON.stringify(webState()));
-  page.setDefaultTimeout(5000);
+async function assertDualFileFidelity(page) {
   await page.locator('body[data-storage-state="ready"]').waitFor();
   await page.locator('.nav[data-view="import"]').click();
   await page.locator('#dual-question-file').setInputFiles(path.join(__dirname, 'fixtures', 'import-fidelity-questions.txt'));
@@ -4145,12 +4143,17 @@ test('双文件实际导入保留组内重号、预览策略与保存答案', as
   await page.locator('body[data-storage-state="ready"]').waitFor();
 
   const bank = JSON.parse(await saved(page)).banks.find((item) => item.name === bankName);
-  assert.deepEqual(bank.questions.map((question) => question.type), ['single', 'multiple', 'judge']);
-  assert.deepEqual(bank.questions.map((question) => question.answer), [['A'], ['A', 'C', 'H'], ['A']]);
-  const [, evenNumbers] = bank.questions;
-  assert.deepEqual(evenNumbers.options.map((option) => option.key), [...'ABCDEFGH']);
-  assert.equal(evenNumbers.analysis, '答案：ACH。二、四和十二均能被二整除。');
-  assert.match(evenNumbers.question, /【DOCX表格开始】\n\| 分类 \| 定义 \|\n\| --- \| --- \|\n\| 偶数 \| 能被二整除 \|\n【DOCX表格结束】/);
+  assert.ok(bank);
+  const expected = JSON.parse(readFileSync(path.join(__dirname, 'fixtures', 'import-fidelity-expected.json'), 'utf8'));
+  assert.deepEqual(bank.questions.map((item) => ({
+    type: item.type, question: item.question, options: item.options, answer: item.answer, analysis: item.analysis,
+  })), expected);
+}
+
+test('HTTP 双文件实际导入保留组内重号、预览策略与保存答案', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  page.setDefaultTimeout(5000);
+  await assertDualFileFidelity(page);
 });
 
 test('file URL 支持 ZIP 与文本导入且不依赖可选 PDF/OCR', async (t) => {
@@ -4233,6 +4236,7 @@ test('file URL 支持 ZIP 与文本导入且不依赖可选 PDF/OCR', async (t) 
     ['object', 'object', 'object', 'object', 'object'],
   );
   assert.deepEqual(scriptErrors, []);
+  await assertDualFileFidelity(page);
   await page.locator('.nav[data-view="import"]').click();
   await page.locator('#dual-load-sample-btn').click();
   await page.locator('#parse-dual-import-btn').click();

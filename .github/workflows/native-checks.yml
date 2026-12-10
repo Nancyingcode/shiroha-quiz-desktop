@@ -1,0 +1,94 @@
+name: Native Windows checks
+
+on:
+  workflow_call:
+    inputs:
+      collect_release:
+        description: Preserve verified Windows release assets for the caller
+        type: boolean
+        default: false
+      release_commit:
+        description: Resolved release commit from the caller's tag validation
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HUSKY: '0'
+  DESKTOP_NODE_VERSION: '24.17.0'
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  native-checks:
+    runs-on: windows-2025
+    env:
+      RELEASE_COMMIT: ${{ inputs.release_commit }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.DESKTOP_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - name: Initialize release collection
+        if: inputs.collect_release == true
+        run: node scripts/release-artifacts.mjs init
+      - name: Install recorded Rust toolchain
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+          rustup default 1.99.1
+      - name: Restore Rust dependency cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: windows-2025-x64
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run prepare:web
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features native-test
+      - run: pnpm run build --target x86_64-pc-windows-msvc
+      - name: Preserve standalone executable
+        if: inputs.collect_release == true
+        run: node scripts/release-artifacts.mjs stage exe
+      - run: pnpm run bundle:nsis
+      - name: Preserve online installer before offline build overwrites it
+        if: inputs.collect_release == true
+        run: node scripts/release-artifacts.mjs stage nsis
+      - run: pnpm run bundle:offline
+      - name: Preserve offline installer and verify release assets
+        if: inputs.collect_release == true
+        run: |
+          node scripts/release-artifacts.mjs stage offline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/release-artifacts.mjs finalize
+      - name: Upload verified release assets
+        if: inputs.collect_release == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/desktop/.reports/desktop-release/${{ github.run_id }}-${{ github.run_attempt }}/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

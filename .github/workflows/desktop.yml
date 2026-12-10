@@ -6,24 +6,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      collect_release:
-        description: Preserve verified Windows release assets for the caller
-        type: boolean
-        default: false
-      release_commit:
-        description: Resolved release commit from the caller's tag validation
-        type: string
-        default: ''
 
 permissions:
   contents: read
   actions: read
-
-env:
-  HUSKY: '0'
-  DESKTOP_NODE_VERSION: '24.17.0'
 
 defaults:
   run:
@@ -31,144 +17,24 @@ defaults:
 
 jobs:
   web-checks:
-    runs-on: windows-2025
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_commit || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: apps/desktop/package.json
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.DESKTOP_NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - name: Check pull request commit messages
-        if: github.event_name == 'pull_request'
-        env:
-          COMMITLINT_FROM: ${{ github.event.pull_request.base.sha }}
-          COMMITLINT_TO: ${{ github.event.pull_request.head.sha }}
-        run: pnpm run commitlint --from "$env:COMMITLINT_FROM" --to "$env:COMMITLINT_TO" --verbose
-      - run: pnpm run typecheck
-      - name: CI lint
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          LINT_EXPECTED_SHA: ${{ inputs.release_commit || github.sha }}
-        run: pnpm run lint:ci
-      - name: Run tests and preserve their output
-        id: test
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'pnpm-test.log'
-          pnpm test 2>&1 | Tee-Object -FilePath $log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Surface failing test names in annotations
-        if: failure() && steps.test.outcome == 'failure'
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'pnpm-test.log'
-          if (-not (Test-Path $log)) {
-            Write-Output '::error title=test log::pnpm test 未生成日志，无法提取失败用例'
-            exit 0
-          }
-          $summary = Select-String -LiteralPath $log -Pattern '^✖ failing tests:$' | Select-Object -Last 1
-          if (-not $summary) {
-            Write-Output '::error title=test log::pnpm test 已失败，日志中未发现 Node.js 测试失败摘要'
-            exit 0
-          }
-          # 失败摘要之前的输出包含用于验证门禁的预期 lint 错误。
-          $lines = Get-Content -LiteralPath $log | Select-Object -Skip $summary.LineNumber
-          $failing = @($lines | Select-String -Pattern '^✖ ' | ForEach-Object { $_.Line })
-          $position = 0
-          foreach ($name in ($failing | Select-Object -First 6)) {
-            $position += 1
-            $message = $name -replace '%', '%25' -replace ([char]13), ' ' -replace ([char]10), ' '
-            Write-Output "::error title=failing test ${position}::${message}"
-          }
-          $details = @($lines | Select-String -Pattern 'AssertionError|ERR_ASSERTION' -ErrorAction SilentlyContinue |
-            Select-Object -First 3 | ForEach-Object { $_.Line.Trim() })
-          foreach ($line in $details) {
-            $message = $line -replace '%', '%25' -replace ([char]13), ' ' -replace ([char]10), ' '
-            Write-Output "::error title=assertion::${message}"
-          }
-          Write-Output "::error title=failure count::共 $($failing.Count) 个失败用例"
-      - run: pnpm run test:web-platform
-      - run: pnpm run test:documents
-      - run: node --test ../../test/web-webdav/request.test.cjs
+    uses: ./.github/workflows/web-checks.yml
 
   native-checks:
-    runs-on: windows-2025
-    env:
-      RELEASE_COMMIT: ${{ inputs.release_commit }}
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_commit || github.sha }}
-          persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: apps/desktop/package.json
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.DESKTOP_NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: apps/desktop/pnpm-lock.yaml
-      - name: Initialize release collection
-        if: inputs.collect_release == true
-        run: node scripts/release-artifacts.mjs init
-      - name: Install recorded Rust toolchain
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
-          rustup default 1.99.1
-      - name: Restore Rust dependency cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri -> target
-          shared-key: windows-2025-x64
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run prepare:web
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets --features native-test -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --features native-test
-      - run: pnpm run build --target x86_64-pc-windows-msvc
-      - name: Preserve standalone executable
-        if: inputs.collect_release == true
-        run: node scripts/release-artifacts.mjs stage exe
-      - run: pnpm run bundle:nsis
-      - name: Preserve online installer before offline build overwrites it
-        if: inputs.collect_release == true
-        run: node scripts/release-artifacts.mjs stage nsis
-      - run: pnpm run bundle:offline
-      - name: Preserve offline installer and verify release assets
-        if: inputs.collect_release == true
-        run: |
-          node scripts/release-artifacts.mjs stage offline
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/release-artifacts.mjs finalize
-      - name: Upload verified release assets
-        if: inputs.collect_release == true
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: apps/desktop/.reports/desktop-release/${{ github.run_id }}-${{ github.run_attempt }}/
-          include-hidden-files: true
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+    uses: ./.github/workflows/native-checks.yml
+
+  pages:
+    needs: web-checks
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.web-checks.result == 'success'
+      && needs.web-checks.outputs.checked_sha == github.sha
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml
+    with:
+      checked_sha: ${{ needs.web-checks.outputs.checked_sha }}
 
   checks:
     needs: [web-checks, native-checks]

@@ -13,6 +13,7 @@
     "prepare:web": "node scripts/prepare-web.mjs",
     "styles:build": "node scripts/styles.mjs --build",
     "styles:check": "node scripts/styles.mjs --check",
+    "check:document-vendors": "node scripts/check-document-vendors.mjs",
     "test": "node --test test/*.test.mjs && pnpm run test:shared",
     "test:web-platform": "node --test ../../test/dual-platform/browser-page.cjs ../../test/dual-platform/dialog-page.cjs ../../test/dual-platform/select-page.cjs ../../test/dual-platform/settings-action-page.cjs",
     "test:documents": "node --test ../../test/dual-platform/document-page.cjs",

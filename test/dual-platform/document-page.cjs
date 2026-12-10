@@ -88,7 +88,19 @@ test('Web offline Chinese PDF and OOXML import pipeline', { timeout: 240000 }, a
   } finally { await browser?.close(); await server.close(); }
 });
 
-test('Web OCR retries cancelled and missing model downloads', { timeout: 120000 }, async () => {
+async function verifyFailedWorkerCloses(page, start, status, result) {
+  const [worker] = await Promise.all([
+    page.waitForEvent('worker', { predicate: (created) => created.url().startsWith('blob:'), timeout: 5000 }),
+    start.click({ timeout: 5000 }),
+  ]);
+  await status.filter({ hasText: /OCR 失败/ }).waitFor();
+  assert.equal(await result.inputValue(), '');
+  if (page.workers().includes(worker)) {
+    await worker.waitForEvent('close', { timeout: 5000 });
+  }
+}
+
+test('Web OCR retries cancelled runs and missing Worker or model resources', { timeout: 120000 }, async () => {
   const server = await startServer();
   const releaseModel = Promise.withResolvers();
   let browser;
@@ -97,6 +109,7 @@ test('Web OCR retries cancelled and missing model downloads', { timeout: 120000 
     const context = await browser.newContext();
     const page = await context.newPage();
     let attempts = 0;
+    let workerUnavailable = false;
     await context.route('**/*', (route) => {
       if (new URL(route.request().url()).origin !== new URL(server.url).origin) { return route.abort(); }
       return route.continue();
@@ -111,6 +124,9 @@ test('Web OCR retries cancelled and missing model downloads', { timeout: 120000 
       }
       await route.continue();
     });
+    await context.route('**/libs/ocr/7.0.0/tesseract/worker.min.js', (route) => (
+      workerUnavailable ? route.fulfill({ status: 503, body: '' }) : route.continue()
+    ));
     await page.goto(server.url);
     await page.locator('body[data-storage-state="ready"]').waitFor();
     await page.locator('.nav[data-view="import"]').click();
@@ -131,9 +147,7 @@ test('Web OCR retries cancelled and missing model downloads', { timeout: 120000 
     const closed = worker.waitForEvent('close', { timeout: 90000 });
     await page.locator('#ocr-cancel-btn').click();
     await status.filter({ hasText: /已取消/ }).waitFor();
-    await start.click({ timeout: 5000 });
-    await status.filter({ hasText: /OCR 失败/ }).waitFor();
-    assert.equal(await result.inputValue(), '');
+    await verifyFailedWorkerCloses(page, start, status, result);
     await start.click();
     await status.filter({ hasText: /OCR 完成/ }).waitFor();
     const recognized = await result.inputValue();
@@ -144,6 +158,14 @@ test('Web OCR retries cancelled and missing model downloads', { timeout: 120000 
     await closed;
     assert.match(await status.innerText(), /OCR 完成/);
     assert.equal(await result.inputValue(), recognized);
+
+    workerUnavailable = true;
+    await verifyFailedWorkerCloses(page, start, status, result);
+    workerUnavailable = false;
+    await start.click();
+    await status.filter({ hasText: /OCR 完成/ }).waitFor();
+    assert.equal(await result.inputValue(), recognized);
+    assert.equal(attempts, 3, '重试应该复用已缓存的模型');
   } finally {
     releaseModel.resolve();
     await browser?.close();

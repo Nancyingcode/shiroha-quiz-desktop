@@ -304,6 +304,94 @@ fn summary_and_batch_details_preserve_scope_without_loading_bodies() {
 }
 
 #[test]
+fn summary_preserves_legacy_order_revision_and_json_values_after_two_window_writes() {
+    let f = Fixture::new();
+    let mut store = Store::open(&f.0).unwrap();
+    let empty = store.summary_response().unwrap();
+    assert_eq!(empty["revision"], 0);
+    assert_eq!(empty["hasData"], false);
+    assert!(empty["snapshot"].is_null());
+
+    let mut original = snapshot();
+    let old_question = json!({"id":"z", "number":"题 7", "type":"single", "question":"旧库题干", "options":[], "answer":[]});
+    original["banks"][0]["questions"] = json!([old_question, original["banks"][0]["questions"][0]]);
+    let review = json!({"details":["中文 🧪",null,false], "value":u64::MAX});
+    original["records"] = json!([
+        {"id":"z", "score":null, "passed":false, "reviewSummary":review, "details":["完整历史"]},
+        {"id":"a", "accuracy":0, "snapshot": {"question":"另一条完整历史"}}
+    ]);
+    let mut expected = original.clone();
+    expected["banks"][0]["questions"] = json!([
+        {"id":"z", "number":"题 7", "type":"single", "question":"", "options":[], "answer":[]},
+        {"id":"q", "number":null, "type":"single", "question":"", "options":[], "answer":[]}
+    ]);
+    expected["banks"][1]["questions"] = json!([
+        {"id":"q", "number":null, "type":"blank", "question":"", "options":[], "answer":[]}
+    ]);
+    expected["records"] = json!([
+        {"id":"z", "score":null, "passed":false, "reviewSummary":review},
+        {"id":"a", "accuracy":0}
+    ]);
+    store.write("legacy", 0, &original).unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(f.0.join("library.sqlite3")).unwrap();
+    db.execute_batch("DROP TABLE library_generation; DROP TABLE entry_revisions; DROP TABLE study_actions; PRAGMA user_version=1;").unwrap();
+    drop(db);
+
+    let mut store = Store::open(&f.0).unwrap();
+    let generation = store.generation().unwrap();
+    assert_eq!(
+        store.summary_response().unwrap(),
+        json!({"revision":1,"generation":generation,"hasData":true,"snapshot":expected})
+    );
+
+    use shiroha_quiz_desktop::changes::Change;
+    store
+        .commit(
+            "other-window-rename",
+            1,
+            vec![Change::PutBankMetadata {
+                bank: json!({"id":"a","name":"另一窗口重命名","extension":{"kept":true}}),
+            }],
+        )
+        .unwrap();
+    let order = || Change::QuestionOrder {
+        bank_id: "a".into(),
+        ids: vec!["q".into(), "z".into()],
+    };
+    assert_eq!(
+        store
+            .commit("stale-order", 1, vec![order()])
+            .unwrap_err()
+            .code,
+        "revision_conflict"
+    );
+    store
+        .commit("first-window-order", 2, vec![order()])
+        .unwrap();
+    for state in [&mut original, &mut expected] {
+        state["banks"][0]["name"] = json!("另一窗口重命名");
+        state["banks"][0]["questions"]
+            .as_array_mut()
+            .unwrap()
+            .swap(0, 1);
+    }
+    assert_eq!(
+        store.summary_response().unwrap(),
+        json!({"revision":3,"generation":generation,"hasData":true,"snapshot":expected})
+    );
+    assert_eq!(
+        store.details("questions", "a", &["z".into()], 3).unwrap(),
+        vec![old_question]
+    );
+    assert_eq!(
+        store.details("records", "", &["z".into()], 3).unwrap(),
+        vec![original["records"][0].clone()]
+    );
+    assert_eq!(store.read().unwrap(), Some(original));
+}
+
+#[test]
 fn training_summary_preserves_metadata_and_loads_review_only_on_demand() {
     let f = Fixture::new();
     let mut data = snapshot();

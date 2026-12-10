@@ -84,7 +84,7 @@
 | WebDAV 请求行为 | 仓库根目录 | `node --test test/web-webdav/request.test.cjs` |
 | Web 单题 AI 行为 | 仓库根目录 | `node test/web-ai-practice/runner.cjs`；依赖与浏览器要求见[测试说明](./test/web-ai-practice/README.md) |
 
-- Rust 编译/测试需要前端资源时，先在 `apps/desktop` 执行 `pnpm run prepare:web`；pnpm 的 lint/typecheck 不覆盖 Rust。typecheck 分别覆盖桌面 `scripts/`、`test/` 的 Node 环境，以及 `apps/web/platform`、桌面 `frontend` 和共享契约类型样例的浏览器环境；不整体检查历史 `app.js`。
+- Rust 编译/测试需要前端资源时，先在 `apps/desktop` 执行 `pnpm run prepare:web`。Rust 使用 Cargo 门禁。桌面 typecheck 检查 Node 环境下的 `scripts/`、`test/`，并在浏览器环境下严格检查 Web 的 `quiz-core.js`、`text-answers.js`、`platform/`、桌面 `frontend/` 及共享契约类型样例。
 - Web/Windows 保留旧 Android JSON/ZIP 的现有读写兼容，不因平台移除删除格式、字段或有效测试。历史 parser 样例在 `test/fixtures/legacy-android-parser`，无当前 Kotlin 运行器。
 - Web 业务修改运行受影响的现有回归；无自动化覆盖时补充对应测试或可重复步骤。影响桌面复用资源时，同时验证桌面生成与运行；浏览器测试不能替代 WebView2 验证。
 - `runner.cjs --self-test` 只验证测试框架，静态资源存在也不代表 PDF/OCR 已实际运行；报告应注明离线、中文扫描 PDF、大文件与真实服务等实际覆盖范围。
@@ -110,5 +110,5 @@
 - 多任务修改共享业务、IPC 契约、资源生成器或锁文件前，先协调负责人和顺序；同一函数或状态流转避免并行修改。公共契约先稳定，再推进依赖实现，不复制共享源码规避冲突；worktree 不替代应用数据、凭据和测试环境的隔离。
 - 明确要求“合并任务到目标分支”视为授权该次合并所需的子任务与整合提交，不包含 push。多任务联合交付时，各任务在来源分支独立提交，再按依赖顺序合入 `codex/integrate-<batch>`；保留任务与 merge 历史，后续冲突修正和联合测试适配单独提交。验证整合结果后再合入目标分支；若目标前移，先重新整合并重跑受影响验证。报告子任务提交、整合提交、目标分支与验证结果。
 - 发布候选分支 `codex/release-<platform>-<version>` 仅在需要冻结验收且主线继续开发时建立；已发布版本修复使用 `codex/hotfix-<scope>-<topic>`，从明确的发布标签或提交开始，修复回流主线及受影响的候选线。分支规划不自动授权提交、推送、PR、标签或发布，也不代表已配置远程保护规则。
-- 当前推送 `main` 会触发 Web 自动发布，且 Pages 不等待桌面检查；执行前须核对工作流与推送、发布授权。本地合并不等于发布授权，桌面合入主线也不等于发行验收通过。
+- 推送 `main` 后，同一提交通过 Web 检查才会自动发布 Pages。执行前须核对工作流与推送、发布授权。本地合并不等于发布授权，桌面合入主线也不等于发行验收通过。
 - 归档或删除分支/worktree 前，核实任务已结束、提交已合入、未提交与未跟踪内容、需保留的忽略文件及其他会话占用，再按用户授权处理；不得仅凭“已合并”批量清理或改写历史。

@@ -1,0 +1,107 @@
+name: Web checks
+
+on:
+  workflow_call:
+    inputs:
+      release_commit:
+        description: Resolved release commit from the caller's tag validation
+        type: string
+        default: ''
+    outputs:
+      checked_sha:
+        description: Commit covered by the Web checks
+        value: ${{ jobs.web-checks.outputs.checked_sha }}
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  HUSKY: '0'
+  DESKTOP_NODE_VERSION: '24.17.0'
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  web-checks:
+    runs-on: windows-2025
+    outputs:
+      checked_sha: ${{ steps.identity.outputs.sha }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_commit || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Record checked commit
+        id: identity
+        run: |
+          $commit = git rev-parse 'HEAD^{commit}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "sha=$commit" >> $env:GITHUB_OUTPUT
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: apps/desktop/package.json
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.DESKTOP_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: apps/desktop/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Check pull request commit messages
+        if: github.event_name == 'pull_request'
+        env:
+          COMMITLINT_FROM: ${{ github.event.pull_request.base.sha }}
+          COMMITLINT_TO: ${{ github.event.pull_request.head.sha }}
+        run: pnpm run commitlint --from "$env:COMMITLINT_FROM" --to "$env:COMMITLINT_TO" --verbose
+      - run: pnpm run typecheck
+      - run: pnpm run check:document-vendors
+      - name: CI lint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LINT_EXPECTED_SHA: ${{ inputs.release_commit || github.sha }}
+        run: pnpm run lint:ci
+      - name: Run tests and preserve their output
+        id: test
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'pnpm-test.log'
+          pnpm test 2>&1 | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Surface failing test names in annotations
+        if: failure() && steps.test.outcome == 'failure'
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'pnpm-test.log'
+          if (-not (Test-Path $log)) {
+            Write-Output '::error title=test log::pnpm test 未生成日志，无法提取失败用例'
+            exit 0
+          }
+          $summary = Select-String -LiteralPath $log -Pattern '^✖ failing tests:$' | Select-Object -Last 1
+          if (-not $summary) {
+            Write-Output '::error title=test log::pnpm test 已失败，日志中未发现 Node.js 测试失败摘要'
+            exit 0
+          }
+          # 失败摘要之前的输出包含用于验证门禁的预期 lint 错误。
+          $lines = Get-Content -LiteralPath $log | Select-Object -Skip $summary.LineNumber
+          $failing = @($lines | Select-String -Pattern '^✖ ' | ForEach-Object { $_.Line })
+          $position = 0
+          foreach ($name in ($failing | Select-Object -First 6)) {
+            $position += 1
+            $message = $name -replace '%', '%25' -replace ([char]13), ' ' -replace ([char]10), ' '
+            Write-Output "::error title=failing test ${position}::${message}"
+          }
+          $details = @($lines | Select-String -Pattern 'AssertionError|ERR_ASSERTION' -ErrorAction SilentlyContinue |
+            Select-Object -First 3 | ForEach-Object { $_.Line.Trim() })
+          foreach ($line in $details) {
+            $message = $line -replace '%', '%25' -replace ([char]13), ' ' -replace ([char]10), ' '
+            Write-Output "::error title=assertion::${message}"
+          }
+          Write-Output "::error title=failure count::共 $($failing.Count) 个失败用例"
+      - run: pnpm run test:web-platform
+      - run: pnpm run test:documents
+      - run: node --test ../../test/web-webdav/request.test.cjs

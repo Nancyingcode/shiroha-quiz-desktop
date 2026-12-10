@@ -41,15 +41,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "commit=$checkedOutCommit" >> $env:GITHUB_OUTPUT
 
-  checks:
+  web-checks:
     needs: validate
-    uses: ./.github/workflows/desktop.yml
+    uses: ./.github/workflows/web-checks.yml
+    with:
+      release_commit: ${{ needs.validate.outputs.commit }}
+
+  native-checks:
+    needs: validate
+    uses: ./.github/workflows/native-checks.yml
     with:
       collect_release: true
       release_commit: ${{ needs.validate.outputs.commit }}
 
   draft:
-    needs: [validate, checks]
+    needs: [validate, web-checks, native-checks]
     runs-on: windows-2025
     permissions:
       contents: write

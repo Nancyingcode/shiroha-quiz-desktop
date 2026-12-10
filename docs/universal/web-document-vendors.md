@@ -19,7 +19,9 @@ Tesseract.js 7.0.0 主包（616,435 字节）和 core（16,935,308 字节）均�
 
 模型 URL 沿用 5.1.1 清单记录的来源。7.0.0 下载脚本仅校验仓库内既有 gzip 文件的 SHA-256。中文和英文模型的本地摘要与基线一致，**两个模型的远端摘要均待复核**。
 
-附件取 Git blob 原始字节，以免 Windows 检出文本时转换 CRLF 改变摘要。提交后，在仓库根目录使用 Git Bash 和 `sha256sum` 可复核同一提交中清单与资源的对应关系。
+在 `apps/desktop` 运行 `pnpm run check:document-vendors`，可核对 Git 索引中将要提交的离线资源。命令逐项比较清单与 `apps/web/libs/` 的文件集合、SHA-256 和随包许可证，仅排除自有的三个下载脚本及两份说明。升级组件若调整许可证文件名，需要在同一改动中核对清单和检查脚本。Web CI 对检出的提交执行同一检查。[检查脚本](../../apps/desktop/scripts/check-document-vendors.mjs) · [工作流](../../.github/workflows/web-checks.yml)
+
+附件取 Git blob 原始字节，以免 Windows 检出文本时转换 CRLF 改变摘要。复核其他历史提交时，在仓库根目录使用 Git Bash 和 `sha256sum`。
 
 ```bash
 set -o pipefail

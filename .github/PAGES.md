@@ -13,15 +13,17 @@
 1. 仓库管理员打开 **Settings → Pages → Build and deployment**。
 2. 将 **Source** 选择为 **GitHub Actions**，完成首次启用。当前仓库入口为 [Pages 设置](https://github.com/Nancyingcode/shiroha-quiz-desktop/settings/pages)。
 3. 检查 `github-pages` 环境允许从 `main` 部署。
-4. 获得发布授权后，重新运行失败的 Pages 工作流，或将修复合入并推送 `main`。这些操作会发布 Web 站点。
+4. 获得发布授权后，重跑当前 `main` 提交的 [Windows 检查](workflows/desktop.yml)，或将修复合入并推送 `main`。通过 Web 检查后，工作流会尝试发布站点。
 
 工作流不使用 `enablement: true`：该选项需要默认 `GITHUB_TOKEN` 以外的令牌，单纯增加工作流的 `pages: write` 无法完成首次初始化。不要为此向仓库添加高权限个人令牌。仅修改 YAML 不会启用服务器端站点。
 
 官方说明：[configure-pages 输入要求](https://github.com/actions/configure-pages/blob/main/action.yml)、[自定义 Pages 工作流](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)。
 
-## 验收
+## 发布与验收
 
-- 配置、上传和部署步骤均成功，不再出现创建站点的权限错误。
+- `main` 推送触发 Windows 检查。Web 作业成功后，[Pages 工作流](workflows/pages.yml) 检出该 SHA，检查 CSS，再上传名为 `github-pages-<提交 SHA>-<运行尝试号>` 的制品。PR、合并队列和桌面发布草稿只执行适用的检查与构建。
+- 发布作业串行执行。进入队列后重新查 `main` 当前 SHA，仅部署仍是主线最新提交的制品。要重试当前提交且原制品已过期，使用 **Re-run all jobs** 重新检查与上传。
+- 核对 Web 作业 `Record checked commit`、制品作业的 SHA 和实际部署制品名一致。Web 作业失败或取消时查验部署未开始。连续推送时确认较早的运行无法在新版本之后更新站点。
 - 打开部署输出的 `page_url`，确认首页及其脚本、样式正常加载。
 - 本地仅能检查 YAML、部署目录与文档；远程运行成功前不得标记为已恢复发布。
 
