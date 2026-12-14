@@ -29,6 +29,43 @@ test('未知旧作答与本轮未作答明确区分，判断题仍按保存的�
   assert.equal(api.renderReviewAnswerSummary({ type: 'blank' }), '');
 });
 
+test('复盘只在已作答的多选题标记漏选，旧记录没有作答字段时不推断未答', () => {
+  const { api } = loadWeb();
+  const question = {
+    type: 'multiple',
+    question: '选择偶数',
+    answer: ['A', 'C'],
+    options: ['二', '三', '四'].map((text, index) => ({ text, key: 'ABC'[index] })),
+    analysis: '历史解析',
+  };
+  const row = { index: 0, question, chosen: ['A', 'B'], status: 'wrong' };
+  const before = JSON.stringify(row);
+  const html = api.renderTrainingQuestion(row);
+  assert.match(html, /正确答案 · 漏选/);
+  assert.match(html, /当时作答[\s\S]*A\. 二[\s\S]*B\. 三[\s\S]*正确答案[\s\S]*历史解析/);
+  assert.equal(JSON.stringify(row), before);
+  assert.doesNotMatch(api.renderReviewOptions(question, []), /漏选/);
+  const legacy = { ...row, chosen: [], status: 'unanswered', detail: { nativeQuestion: question } };
+  const missing = api.renderTrainingQuestion(legacy);
+  assert.match(missing, /未记录/);
+  assert.doesNotMatch(missing, /未作答|漏选/);
+  const unanswered = api.renderTrainingQuestion({ ...legacy, detail: { chosen: [] } });
+  assert.match(unanswered, /未作答/);
+  assert.doesNotMatch(unanswered, /漏选/);
+});
+
+test('旧多空复盘保留逐空作答和空位顺序，不把仅保存逐空字段的记录视为未答', () => {
+  const { api } = loadWeb();
+  const question = { type: 'blank', question: '甲___乙___', blankAnswers: [['北京'], ['上海']] };
+  const detail = { nativeQuestion: question, userBlankAnswers: ['北平', ''], correct: false };
+  const row = { index: 0, question, chosen: [], status: 'unanswered', detail };
+  const before = JSON.stringify(row);
+  const html = api.renderTrainingQuestion(row);
+  assert.match(html, /北平[\s\S]*北京[\s\S]*未填写[\s\S]*上海/);
+  assert.match(html, /training-status-wrong/);
+  assert.equal(JSON.stringify(row), before);
+});
+
 test('练习结束后的错题一览显示快照中的全部选项', () => {
   const { api } = loadWeb();
   const q = api.normalizeQuestion({ id: 'review', type: 'single', question: '测试题', options: ['A', 'B', 'C', 'D'].map((key) => ({ key, text: `完整选项${key}` })), answer: ['B'] });

@@ -969,7 +969,7 @@ body {
 }
 
 input, select, textarea {
-  border-color: rgba(47, 111, 237, 0.15);
+  border-color: var(--field-line, rgba(47, 111, 237, 0.15));
   background: rgba(255, 255, 255, 0.96);
 }
 
@@ -2377,10 +2377,10 @@ button {
 
 /* 移动端留出底部导航安全距离，防止最后一个输入框被挡住。 */
 @media (max-width: 720px) {
-  body {
+  body.desktop-mist-blue {
     padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px)) !important;
   }
-  .main {
+  body.desktop-mist-blue .main {
     padding-bottom: calc(152px + env(safe-area-inset-bottom, 0px)) !important;
   }
   .form-grid,
@@ -2545,6 +2545,10 @@ button {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+  /* 移动端的过渡简写比通配选择器优先，装载样式时会短暂显示默认按钮文字色。 */
+  body:not(.desktop-mist-blue) :is(.nav, button, .card, .page-art-strip, .import-stage-panel) {
+    transition: none !important;
   }
 }
 /* SHIROHA_V28_4_11_MOBILE_PERF_END */

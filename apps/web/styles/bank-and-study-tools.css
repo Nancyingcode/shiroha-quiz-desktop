@@ -1070,3 +1070,235 @@ body.practice-focus.practice-rail-collapsed-v34 #practice-card > .practice-side-
 }
 
 /* SHIROHA_V61_1_ROLE_ART_CENTER_RESTORE_END */
+/* Web 题库页用一层白底承载整组题库，当前库和练习范围分别标记。 */
+body:not(.desktop-mist-blue) #banks.has-questions .bank-art-strip {
+  display: none !important;
+}
+body:not(.desktop-mist-blue) #banks .bank-scope-status-v8916 {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  gap: 4px 12px;
+  border: 0;
+  background: var(--blue2);
+  color: var(--ink);
+  border-radius: var(--field-radius);
+  overflow-wrap: anywhere;
+}
+body:not(.desktop-mist-blue) #banks .bank-scope-status-v8916 > div {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+body:not(.desktop-mist-blue) #banks .bank-scope-status-v8916 :is(b, span, small) {
+  font-size: 13px;
+  color: var(--ink);
+}
+body:not(.desktop-mist-blue) #banks .bank-current-bar-v28 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 0 12px;
+}
+body:not(.desktop-mist-blue) #banks .bank-current-bar-v28 label {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+body:not(.desktop-mist-blue) #banks .bank-manage-toolbar-v28, body:not(.desktop-mist-blue) #banks .builtin-bank-card-v252 {
+  margin: 12px 0;
+  padding: 12px 0 0 !important;
+  background: none !important;
+  border: 0 !important;
+  border-top: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+body:not(.desktop-mist-blue) #banks .section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+body:not(.desktop-mist-blue) #banks .compact-head-v23 label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+body:not(.desktop-mist-blue) #banks .compact-head-v23 select {
+  width: auto;
+  min-width: 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-group-badge-v58, body:not(.desktop-mist-blue) #banks .practice-scope-badge-v8916 {
+  color: var(--blue);
+  background: var(--blue2);
+}
+body:not(.desktop-mist-blue) #banks .bank-list {
+  gap: 16px;
+}
+body:not(.desktop-mist-blue) #banks .bank-group-section-v58 {
+  min-width: 0;
+  margin: 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-group-head-v58 {
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px;
+  background: var(--bg);
+  border-radius: var(--field-radius);
+  overflow-wrap: anywhere;
+}
+body:not(.desktop-mist-blue) #banks .bank-group-actions-v8916 {
+  gap: 8px;
+}
+body:not(.desktop-mist-blue) #banks .bank-group-list-v58 {
+  gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+body:not(.desktop-mist-blue) #banks .bank-item-compact-v28 {
+  grid-template-columns: 44px minmax(0, 1fr) auto !important;
+  padding: 12px 0 !important;
+  gap: 8px;
+  border: none !important;
+  border-radius: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  box-shadow: none !important;
+  background: var(--card) !important;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-check-v28 {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  width: 44px;
+  min-height: 44px;
+}
+body:not(.desktop-mist-blue) #banks :is(.bank-card-check-v28, .bank-toolbar-actions-v28) input[type=checkbox] {
+  width: 18px !important;
+  height: 18px !important;
+  min-height: 0 !important;
+  margin: 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-title-v28 b {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+body:not(.desktop-mist-blue) #banks .bank-card-meta-v28 {
+  font-size: 13px;
+  line-height: 20px;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 {
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  align-items: flex-start !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 :is([data-openbank], .bank-more-menu-v28, summary, .bank-delete-quick-v32) {
+  width: auto !important;
+  min-width: 44px !important;
+  max-width: 100% !important;
+  min-height: 44px !important;
+  height: auto !important;
+  max-height: none !important;
+  white-space: normal !important;
+  line-height: 20px !important;
+  font-size: 13px !important;
+  border-radius: var(--field-radius) !important;
+  box-shadow: none !important;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 :is(button, summary) {
+  padding: 8px 12px !important;
+}
+body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 summary {
+  color: var(--ink);
+  border-color: var(--line);
+}
+body:not(.desktop-mist-blue) #banks .bank-current-tools {
+  margin-block: 24px;
+}
+body:not(.desktop-mist-blue) #banks .bank-name-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 12px 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-merge-tools {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+body:not(.desktop-mist-blue) #banks .bank-merge-tools :is(select, label) {
+  min-width: 0;
+  width: 100%;
+}
+body:not(.desktop-mist-blue) #banks .bank-search-controls {
+  margin: 16px 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-question-actions {
+  gap: 8px;
+  margin: 0 0 16px;
+}
+body:not(.desktop-mist-blue) #banks .actions .danger {
+  margin-inline-start: auto;
+}
+body:not(.desktop-mist-blue) #banks .bank-toolbar-actions-v28 {
+  margin: 0 0 12px;
+  padding-top: 0;
+  gap: 8px;
+}
+body:not(.desktop-mist-blue) #banks .bank-toolbar-actions-v28 > :is(label, button) {
+  margin-block: 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-manage-toolbar-v28 .notice {
+  padding: 8px 12px;
+  margin: 0;
+}
+body:not(.desktop-mist-blue) #banks .bank-toolbar-actions-v28 .check-line-v23 {
+  min-height: 44px;
+}
+
+@media (max-width: 900px) {
+  body:not(.desktop-mist-blue) #banks .bank-item-compact-v28 {
+    grid-template-columns: 44px minmax(0, 1fr) !important;
+  }
+  body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 {
+    grid-column: 1/-1 !important;
+    grid-row: auto !important;
+    justify-self: stretch !important;
+    justify-content: flex-start !important;
+  }
+  body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 .bank-delete-quick-v32 {
+    margin-inline-start: auto !important;
+  }
+  body:not(.desktop-mist-blue) #banks .bank-card-actions-v33 .bank-more-menu-v28[open] {
+    display: block !important;
+  }
+  body:not(.desktop-mist-blue) #banks .bank-more-panel-v28 {
+    position: static;
+    width: 100%;
+    min-width: 0 !important;
+    margin-top: 8px;
+    box-shadow: none;
+    border-radius: var(--field-radius);
+  }
+  body:not(.desktop-mist-blue) #banks .bank-more-panel-v28 button {
+    min-height: 44px !important;
+  }
+  body:not(.desktop-mist-blue) #banks .bank-merge-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body:not(.desktop-mist-blue) #banks .bank-toolbar-actions-v28, body:not(.desktop-mist-blue) #banks .bank-question-actions, body:not(.desktop-mist-blue) #banks .bank-current-tools .actions {
+    display: flex !important;
+    flex-wrap: wrap;
+  }
+  body:not(.desktop-mist-blue) #banks .actions :is(button, .check-line-v23) {
+    width: auto;
+    flex: 1 1 auto;
+    padding: 8px 12px;
+  }
+}

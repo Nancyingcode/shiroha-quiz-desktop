@@ -30,6 +30,27 @@ body {
   color: var(--ink);
 }
 
+/* 桌面雾蓝主题仍继承根节点的默认值。Web 在 body 上设置变量，避免依赖后续样式表的 :root 顺序。 */
+body:not(.desktop-mist-blue) {
+  --bg:#f3f7fc;
+  --ink:#1b304b;
+  --muted:#546982;
+  --line:#dce5f0;
+  --blue:#265fcf;
+  --blue2:#e6f0ff;
+  --green:#176d57;
+  --red:#b3384c;
+  --amber:#8c5613;
+  --r:16px;
+  --field-radius:10px;
+  --field-radius-touch:10px;
+  --field-line:#7e90a7;
+  --shadow:none;
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.57;
+}
+
 button, input, select, textarea {
   font: inherit;
 }
@@ -149,6 +170,12 @@ h1 {
   box-shadow: var(--shadow);
   padding: 22px;
   margin-bottom: 18px;
+}
+
+body:not(.desktop-mist-blue) .card {
+  background: var(--card);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
 }
 
 .hero-card {
@@ -1316,5 +1343,49 @@ button:disabled {
 @media (max-width: 560px) {
   .report-grid {
     grid-template-columns: 1fr;
+  }
+}
+body:not(.desktop-mist-blue) :is(button, a, summary):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+body:not(.desktop-mist-blue) :is(.primary, .ghost, .danger) {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: var(--field-radius);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+body:not(.desktop-mist-blue) .primary {
+  background: var(--blue);
+  color: #fff;
+}
+
+body:not(.desktop-mist-blue) .ghost:where(:not(.danger)) {
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+@media (hover: hover) {
+  body:not(.desktop-mist-blue) .primary:enabled:hover {
+    background: #1d50b3;
+  }
+  body:not(.desktop-mist-blue) .ghost:where(:not(.danger)):enabled:hover {
+    background: var(--blue2);
+    color: var(--blue);
+  }
+}
+@media (max-width: 720px), (pointer: coarse) {
+  /* 沿用触控布局的优先级，以免历史移动端规则重新放大按钮及卡片。 */
+  body:not(.desktop-mist-blue) :is(.primary, .ghost, .danger) {
+    min-height: 44px !important;
+    border-radius: var(--field-radius) !important;
+  }
+  body:not(.desktop-mist-blue) .card {
+    border-radius: var(--r) !important;
+    box-shadow: none !important;
   }
 }

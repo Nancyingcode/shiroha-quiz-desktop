@@ -242,6 +242,19 @@
       document.body.appendChild(input);
     }
 
+    // 清空数据与恢复都可能替换本地数据，Web 将其从日常导出区分开并保留原确认流程。
+    function arrangeWebBackupTools(settingsCard) {
+      const exports = select('body:not(.desktop-mist-blue) .settings-main-actions-v611');
+      if (!exports) {
+        return;
+      }
+
+      exports.append(select('#settings-export-native-backup-v611'), select('#settings-copy-all-backup-v23'));
+      settingsCard.insertAdjacentHTML('beforeend', `<div class="settings-reset-actions">
+        <span class="muted">${i18n.html('settings.resetHint')}</span></div>`);
+      select('.settings-reset-actions').append(select('#reset-data-btn'));
+    }
+
     // 挂载设置页备份工具，导出和 WebDAV 动作仍由各自业务模块处理。
     function mountSettings({ exportZip, copyBackup, mountWebdav }) {
       mountFileInput();
@@ -274,6 +287,7 @@
       select('#settings-copy-all-backup-v23').onclick = copyBackup;
       select('#settings-import-backup-v23').onclick = chooseFile;
       mountWebdav(settingsCard);
+      arrangeWebBackupTools(settingsCard);
     }
 
     // 配置保存须关联已暂存凭据，只有持久化成功才可确认新绑定。

@@ -746,3 +746,72 @@
     grid-template-columns: 1fr;
   }
 }
+
+body.desktop-mist-blue .ai-section-heading { display: none; }
+
+body:not(.desktop-mist-blue) #ai-settings {
+  .ai-settings-intro-v99 {
+    margin: 0 0 24px;
+    padding: 16px;
+    border: none;
+    border-radius: var(--field-radius);
+    background: var(--bg);
+  }
+  .ai-section-heading { margin: 0 0 16px; }
+  .ai-settings-grid-v99 {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  .ai-settings-grid-v99 + .ai-section-heading {
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+  .ai-settings-grid-v99 label { min-width: 0; align-content: end; }
+  .ai-settings-actions-v99 { margin: 0 0 16px; gap: 8px; }
+  .ai-settings-actions-v99 .danger { margin-inline-start: auto; }
+  .ai-guide-grid-v99 > div {
+    padding: 12px 0 0;
+    min-height: 0;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+  }
+  .ai-diagnostics-v375 { background: var(--bg); border-color: var(--line); }
+}
+
+body:not(.desktop-mist-blue) #import {
+  :is(.ai-import-panel-v99, .ai-preview-panel-v991, .ocr-panel, .bank-edit-panel-v45) {
+    background: var(--bg) !important;
+    box-shadow: none !important;
+    border: 1px solid var(--line) !important;
+    border-radius: var(--r) !important;
+    padding: 16px !important;
+  }
+  :is(.ai-import-panel-head-v99, .ocr-panel-head) { flex-wrap: wrap; gap: 8px; }
+  :is(.ai-import-meta-grid-v99, .ai-preview-meta-grid-v991) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 144px), 1fr));
+    gap: 8px;
+  }
+  :is(.ai-import-meta-grid-v99, .ai-preview-meta-grid-v991) > div {
+    padding: 8px;
+    border: none;
+    border-radius: var(--field-radius);
+  }
+  :is(.ai-import-meta-grid-v99, .ai-preview-meta-grid-v991) b {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 800px) {
+  body:not(.desktop-mist-blue) #ai-settings {
+    .ai-settings-grid-v99, .ai-guide-grid-v99 { grid-template-columns: minmax(0, 1fr); }
+    .ai-endpoint-field-v99 { grid-column: auto; }
+  }
+  body:not(.desktop-mist-blue) #import .ai-scope-options-v992 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

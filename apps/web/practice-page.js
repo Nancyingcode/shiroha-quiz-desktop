@@ -109,7 +109,20 @@
     } = storage;
     // 运行计时器和复盘视图仅归当前页面；换轮/重置释放计时器，离开复盘后释放快照引用。
     const PRACTICE_CLOCK_REFRESH_MS = 250;
+    const webLayout = !globalThis.document?.body?.classList?.contains('desktop-mist-blue');
     let lifecycleBound = false;
+
+    // 浏览器把范围、提交方式和开始操作放在一起，沿用原控件以保留筛选联动和键盘顺序。
+    function arrangePracticeSetup() {
+      const actions = $('#practice .web-settings-action-cell');
+      const mode = $('#practice-submit-mode');
+      const footer = document.createElement('div');
+      footer.className = 'form-grid practice-start-controls';
+      actions.parentElement.after(footer);
+      footer.append($('#practice-scope-summary-v8916'), mode.closest('label'), actions);
+      mode.setAttribute('aria-describedby', 'practice-submit-help');
+    }
+
     // 只绑定一次页面可见性生命周期，后台停留不继续计入专注练习时间。
     function bindPracticeClockLifecycle() {
       if (lifecycleBound) {
@@ -117,6 +130,10 @@
       }
 
       lifecycleBound = true;
+      if (webLayout) {
+        arrangePracticeSetup();
+      }
+
       document.addEventListener('visibilitychange', /* 页面隐藏时暂停；恢复显示时按当前练习状态决定是否提示继续。 */ () => {
         if (document.hidden) {
           pausePracticeClock(false);
@@ -297,7 +314,8 @@
 
       const timerLabel = i18n.attribute('aria-label', 'practice.elapsedLabel');
       const disabled = practiceSession.current.clock.state === 'stopped' ? 'disabled' : '';
-      head.insertAdjacentHTML('beforeend', `<div class="practice-clock"><span>${i18n.html('practice.elapsed')}
+      const anchor = webLayout ? head.querySelector('.practice-tools-v26') : head;
+      anchor.insertAdjacentHTML(webLayout ? 'beforebegin' : 'beforeend', `<div class="practice-clock"><span>${i18n.html('practice.elapsed')}
         <b id="p-clock" role="timer" ${timerLabel} aria-live="off"></b></span>
         <button type="button" class="ghost mini-btn" id="p-pause" ${disabled}>${i18n.html('practice.pause')}</button></div>`);
       $('#p-pause').onclick = () => pausePracticeClock();
@@ -369,12 +387,21 @@
       }
 
       document.body.classList.add('practice-focus');
+      if (webLayout) {
+        $('#practice-card').after($('#practice .interface-language'));
+      }
+
       autoCollapseSidebarForFocusV47();
     }
 
+    // 退出时将语言选择器放回设置前，保留同一个控件的事件绑定。
     function exitPracticeFocus() {
       pausePracticeClock(false);
       document.body.classList.remove('practice-focus', 'practice-rail-collapsed-v34');
+      if (webLayout) {
+        $('#practice-card').before($('#practice .interface-language'));
+      }
+
       restoreSidebarAfterFocusV47();
     }
 
@@ -622,6 +649,9 @@
       practiceSession.current.clock = ShirohaTraining.createClock(globalThis.performance.now());
       mountPracticeClock();
       startPracticeClockTicker();
+      if (webLayout) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
     }
 
     function totalPracticeFilledCount() {
@@ -701,8 +731,9 @@
         current: practiceSession.current.idx + 1, total: practiceSession.current.items.length,
       });
       const editState = total ? `disabled ${i18n.attribute('title', 'practice.editLater')}` : '';
-      return `<div class="practice-focus-head"><b>${title}</b><span class="practice-round-progress">${progress}</span>
-        <div class="practice-tools-v26">
+      const heading = `<b>${title}</b>`;
+      return `<div class="practice-focus-head">${webLayout ? '' : heading}<span class="practice-round-progress">${progress}</span>
+        <div class="practice-tools-v26">${webLayout ? heading : ''}
           <button class="ghost mini-btn" id="p-favorite">${i18n.html(favorite ? 'practice.unfavorite' : 'practice.favorite')}</button>
           <button class="ghost mini-btn" id="p-edit-v120" ${editState}>${i18n.html('practice.edit')}</button>
           <button class="ghost mini-btn" id="p-exit" ${locked ? 'disabled' : ''}>${i18n.html('practice.exit')}</button>
@@ -1158,7 +1189,8 @@
 
         const cls = [i === practiceSession.current.idx ? 'current' : '', st.answered ? 'done' : '', correctness, isFavoriteV27(q.id, practiceItemBankIdV8916(item)) ? 'favorite' : ''].filter(Boolean).join(' ');
         const title = i18n.attribute('title', 'practice.navNumber', { number: i + 1 });
-        return `<button type="button" class="${cls}" data-practice-jump="${i}" ${title}>${i18n.number(i + 1)}</button>`;
+        const mark = webLayout && correctness ? { ok: ' ✓', bad: ' ×' }[correctness] : '';
+        return `<button type="button" class="${cls}" data-practice-jump="${i}" ${title}>${i18n.number(i + 1)}${mark}</button>`;
       }).join('');
       return `<div id="practice-nav-v26" class="practice-nav-v26"><b>${i18n.html('practice.nav')}</b><div class="practice-nav-grid-v26">${buttons}</div></div>`;
     }
@@ -1221,6 +1253,11 @@
       const sub = $('#p-submit'); const rev = $('#p-reveal');
       if (sub) {
         sub.disabled = true;
+        if (webLayout) {
+          sub.classList.replace('primary', 'ghost');
+          $('#p-next').classList.replace('ghost', 'primary');
+          sub.parentElement.before($('#p-feedback'));
+        }
       }
 
       if (rev) {

@@ -46,7 +46,7 @@ test('组件样式按 HTML 语义解析属性、注释、模板和媒体条件',
   assert.equal(styles.length, 2);
   assert.deepEqual(styles.map((sheet) => sheet.media), ['all', 'screen']);
   assert(styles.every((sheet) => sheet.rules > 0));
-  assert.equal(await page.locator('select').evaluate((element) => globalThis.getComputedStyle(element).borderRadius), '14px');
+  assert.equal(await page.locator('select').evaluate((element) => globalThis.getComputedStyle(element).borderRadius), '10px');
   await assert.rejects(addSharedStyles(page, '<head><!-- <link rel="stylesheet" href="./styles.css"> --></head>'), /no shared stylesheets/);
   await assert.rejects(addSharedStyles(page, '<head><link rel="stylesheet" href="../outside.css"></head>'), /outside the Web directory/);
   await assert.rejects(addSharedStyles(page, '<head><link rel="stylesheet"></head>'), /has no href/);

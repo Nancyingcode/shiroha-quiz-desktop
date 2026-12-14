@@ -29,6 +29,45 @@
     return round.items?.length && !round.completed;
   }
 
+  // Web 和雾蓝桌面只交换布局，保留同一批按钮、计数和事件，恢复数据时不重复装配。
+  function mountWebHome(home) {
+    if (!home?.hidden || document.body.classList.contains('desktop-mist-blue')) {
+      return;
+    }
+
+    const dashboard = home.parentElement;
+    home.querySelectorAll('[data-home-part]').forEach((slot) => {
+      slot.replaceWith(dashboard.querySelector(slot.dataset.homePart));
+    });
+
+    dashboard.replaceChildren(home);
+    home.querySelector('.home-scope').id = 'home-practice-scope-v8916';
+    home.querySelector('.recent-training').id = 'recent-training';
+    const version = home.querySelector('footer span');
+    version.id = 'home-version-label';
+    i18n.bindText(version, 'home.version');
+    const backup = home.querySelector('.home-backup-action');
+    backup.classList.add('dashboard-card-actions');
+    i18n.bindText(backup.querySelector('button'), 'home.backupLink');
+    const due = home.querySelector('#start-due-review');
+    due.className = 'home-review';
+    i18n.bindText(due.querySelector('span'), 'home.shortDue');
+    const unit = document.createElement('span');
+    i18n.bindText(unit, 'home.dueUnit');
+    due.append(unit);
+    home.hidden = false;
+  }
+
+  // 空范围把同一个导入入口移到首位，切库恢复题目时同步恢复键盘顺序。
+  function updateHomeActions(home, empty) {
+    const actions = home.querySelector('.home-study-actions');
+    const primary = home.querySelector(empty ? '.dashboard-action-card.green' : '.dashboard-action-card.blue');
+    if (actions.firstElementChild !== primary) {
+      home.querySelector('.home-tools').prepend(actions.firstElementChild);
+      actions.prepend(primary);
+    }
+  }
+
   // 应用初始化时绑定当前页面，恢复或启动失败时解除绑定并清理待执行的刷新。
   function create({
     select: $,
@@ -86,6 +125,15 @@
       $('#stat-wrong').textContent = i18n.number(activeWrongEntries.length);
       $('#stat-records').textContent = i18n.number(currentRecords.length);
       const { todayAnswered, todayCorrect, practiceCount } = todayPracticeStats(currentRecords, current);
+      const home = $('.web-home');
+      if (home && !home.hidden) {
+        updateHomeActions(home, totalQuestions === 0);
+        setText('.home-question-unit', i18n.text('home.questions', { count: totalQuestions }));
+        setText('.home-wrong-unit', i18n.text('home.mistakes', { count: activeWrongEntries.length }));
+        setText('.home-today-unit', i18n.text('home.questions', { count: todayAnswered }));
+        setText('.home-round-unit', i18n.text('home.rounds', { count: practiceCount }));
+        setText('.home-record-unit', i18n.text('home.entries', { count: currentRecords.length }));
+      }
 
       setText('#stat-today-count', i18n.number(todayAnswered));
       setText('#stat-today-rate', todayAnswered ? i18n.percent(todayCorrect / todayAnswered * 100) : '—');
@@ -176,6 +224,7 @@
         return;
       }
 
+      mountWebHome($('.web-home'));
       const button = $('#start-due-review');
       if (button) {
         button.onclick = startDueReview;

@@ -210,7 +210,7 @@
           <button class="primary" id="webdav-upload-v378" type="button">${i18n.html('dav.upload')}</button>
           <button class="ghost" id="webdav-refresh-v378" type="button">${i18n.html('dav.refresh')}</button>
         </div>
-        <div id="webdav-status-v378" class="notice">${i18n.html('dav.initialStatus')}</div>
+        <div id="webdav-status-v378" class="notice" role="status">${i18n.html('dav.initialStatus')}</div>
         <div id="webdav-last-summary-v378" class="webdav-summary-v378 muted"></div>
         <div class="webdav-list-head-v378"><h3>${i18n.html('dav.remoteBackups')}</h3><span class="muted">${i18n.html('dav.listHint')}</span></div>
         <div id="webdav-list-v378" class="webdav-list-v378"><p class="muted">${i18n.html('dav.unread')}</p></div>
@@ -233,6 +233,14 @@
       if ($('#webdav-panel-v378')) { return; }
 
       container.insertAdjacentHTML('beforeend', webdavPanelMarkup());
+      const webActions = $('body:not(.desktop-mist-blue) .webdav-actions-v378');
+      if (webActions) {
+        const listHead = $('.webdav-list-head-v378');
+        listHead.insertAdjacentHTML('afterend', '<div class="actions webdav-backup-actions"></div>');
+        $('.webdav-backup-actions').append($('#webdav-upload-v378'), $('#webdav-refresh-v378'));
+        $('.webdav-security-v378').after($('#webdav-clear-v378'));
+      }
+
       bindWebdavPanelV378();
       renderWebdavPanelV378(true);
     }

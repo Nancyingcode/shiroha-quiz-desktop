@@ -142,7 +142,7 @@ body select:not([multiple]):not([size]){
   padding:7px 34px 7px 12px;
   border:1px solid #d9d9d9;
   /* 历史移动端规则使用 important，统一选择器外观时仍保留其触控高度。 */
-  border-color:#d9d9d9 !important;
+  border-color:var(--field-line,#d9d9d9) !important;
   /* 与其他输入控件共用同一圆角来源，避免下拉框单独被钉在 6px。 */
   border-radius:var(--field-radius) !important;
   background-color:#fff;
@@ -176,6 +176,27 @@ body .list-pagination select.list-page-size{
   padding:4px var(--list-page-size-padding-end,28px) 4px var(--list-page-size-padding-start,10px);
   background-position:right 9px center;
   font-size:13px;
+}
+/* 页码本身维持紧凑尺寸，触控时在各自的外边距内扩展热区，换行时也不会盖住邻项。 */
+@media (pointer:coarse){
+  body:not(.desktop-mist-blue) .list-page-numbers{
+    gap:0;
+  }
+  body:not(.desktop-mist-blue) .list-page-button{
+    position:relative;
+    margin:6px;
+  }
+  body:not(.desktop-mist-blue) .list-page-button::before{
+    content:"";
+    position:absolute;
+    inset:calc(50% - 22px);
+  }
+  body:not(.desktop-mist-blue) .list-pagination select.list-page-size:not([multiple]):not([size]){
+    min-height:44px !important;
+  }
+  @container (max-width:440px){
+    body:not(.desktop-mist-blue) .list-page-button{margin:7px 8px}
+  }
 }
 @supports (appearance:base-select) and selector(::picker(select)){
   body select:not([multiple]):not([size]),
@@ -773,4 +794,120 @@ body.practice-focus .practice-focus-head{flex-wrap:wrap}
 }
 #practice > .interface-language{
   justify-content:flex-end
+}
+
+/* 表单页保留原生控件与本地菜单，紧凑分页沿用独立的尺寸和焦点规则。 */
+body:not(.desktop-mist-blue) :is(#banks,#import,#ai-settings,#settings) {
+  .kicker { display:none; }
+  .card { padding:clamp(16px,2.5vw,24px); border-radius:var(--r); }
+  .section-head { gap:8px 16px; flex-wrap:wrap; }
+  h2 { font-size:20px; line-height:28px; }
+  h3 { font-size:16px; line-height:24px; }
+  .muted { color:var(--muted); font-size:13px; line-height:20px; }
+  .notice { overflow-wrap:anywhere; padding:12px; border-radius:var(--field-radius); }
+  .notice.ok { color:var(--green); background:#eff9f5; }
+  .notice.warn { color:var(--amber); background:#fff7e9; }
+  .notice.danger { color:var(--red); background:#fff4f5; }
+  :is(.danger,button.ghost.danger) { color:var(--red); border:1px solid #cc8b97; background:var(--card); }
+  label { gap:8px; color:var(--ink); font-weight:600; min-width:0; }
+  :is(input,textarea) { font-weight:400; }
+  #export-output { min-height:100px; }
+  label > :is(input:not([type="checkbox"],[type="radio"],[type="file"]),textarea),
+  .file-control-v615, #import-text, #export-output {
+    min-width:0;
+    border-radius:var(--field-radius) !important;
+    &:not(:focus-within) { border-color:#8194ad !important; }
+  }
+  :is(.bank-current-bar-v28,.form-grid) label { overflow:visible !important; }
+  :is(input:not([type="file"]),textarea,select):focus-visible {
+    outline:2px solid var(--blue);
+    outline-offset:2px;
+  }
+  :is(.table-wrap,.asset-reference-details) { max-width:100%; }
+  .table-wrap { overflow-x:auto; border-color:var(--line); border-radius:var(--field-radius); }
+  .table-wrap :is(th,td) { border-color:var(--line); color:var(--ink); }
+  .table-wrap th { background:var(--bg); }
+  .table-wrap input[type="checkbox"] { width:18px; height:18px; accent-color:var(--blue); }
+}
+
+body.desktop-mist-blue .import-source-label { display:none; }
+body:not(.desktop-mist-blue) #import {
+  .import-source-label { margin-bottom:8px; }
+  .import-stage-panel { border-radius:var(--r); background:var(--bg) !important; box-shadow:none !important; }
+  .stage-tag { color:var(--muted); border-radius:var(--field-radius); font-size:13px; }
+  .stage-tag.active { color:var(--blue); background:var(--blue2); border-color:var(--blue); }
+  .import-destination { padding-top:16px; border-top:1px solid var(--line); }
+  .import-destination:has(.is-visible) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .import-preview-head-v5981 { grid-template-columns:minmax(0,1fr) !important; gap:8px !important; }
+  .import-preview-title-v5981 h2 { scroll-margin-top:96px; }
+  .import-preview-tools-v5981 {
+    justify-content:flex-start !important;
+    max-width:none !important;
+    gap:8px !important;
+  }
+  .import-preview-tools-v5981 button {
+    width:auto !important;
+    min-height:44px !important;
+    height:auto !important;
+    white-space:normal !important;
+    padding:8px 12px !important;
+    border-radius:var(--field-radius) !important;
+  }
+  #dual-confirm-import-btn { margin:8px 0 16px; }
+  #dual-confirm-import-btn:disabled:not([aria-busy]) { display:none; }
+  .import-confirm-actions { align-items:center; justify-content:space-between; margin-top:16px; }
+  .import-review-link[hidden] { display:none !important; }
+  .import-review-link:not([hidden]) { color:var(--blue); border-color:var(--blue); }
+  .import-help-details > summary::after { content:"＋"; color:var(--blue); }
+  .import-help-details[open] > summary::after { content:"−"; }
+}
+
+body:not(.desktop-mist-blue) #settings {
+  .data-tools-v23, .settings-reset-actions {
+    background:none;
+    padding:24px 0 0;
+    margin:24px 0 0;
+    border:0;
+    border-top:1px solid var(--line);
+    border-radius:0;
+  }
+  .settings-reset-actions, .webdav-remember-v378 {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  .settings-reset-actions { justify-content:space-between; }
+  .settings-art-strip { background:var(--bg) !important; box-shadow:none !important; }
+  .webdav-row-v378 { overflow-wrap:anywhere; }
+  .webdav-actions-v378 { gap:8px; margin:16px 0; }
+  .webdav-backup-actions, #webdav-clear-v378 { margin-top:12px; }
+  .form-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+@media (max-width:720px) {
+  body:not(.desktop-mist-blue) :is(#banks,#import,#ai-settings,#settings) {
+    .card { padding:16px !important; }
+    .section-head { display:flex; align-items:center; }
+    :is(.form-grid,.bank-current-bar-v28,.bank-merge-tools,.compact-head-v23,.ai-settings-grid-v99) :is(input:not([type="checkbox"],[type="file"]),select) {
+      height:44px !important;
+      min-height:44px !important;
+      padding-block:0 !important;
+    }
+    .actions :is(.primary,.ghost,.danger) { min-width:0; white-space:normal; }
+    .actions { gap:8px; }
+    .settings-art-strip, .bank-art-strip {
+      grid-template-columns:minmax(0,1fr) 84px !important;
+      gap:8px !important;
+      padding:12px !important;
+    }
+    .page-art-strip img { max-width:84px !important; }
+  }
+}
+
+@media (min-width:360px) and (max-width:720px) {
+  body:not(.desktop-mist-blue) #import {
+    .form-grid:has(#import-file) { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+    label:has(#import-file) { grid-column:1 / -1; }
+  }
 }

@@ -49,7 +49,7 @@
   margin-top: 2px;
 }
 
-#dashboard .dashboard-action-card {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card {
   min-height: 126px;
   padding: 18px 14px;
   border-radius: 20px;
@@ -66,7 +66,7 @@
   transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
 
-#dashboard .dashboard-action-card::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card::before {
   content: "";
   width: 44px;
   height: 44px;
@@ -76,30 +76,30 @@
   box-shadow: 0 10px 20px rgba(59, 130, 246, 0.2);
 }
 
-#dashboard .dashboard-action-card.green::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.green::before {
   background: linear-gradient(135deg, #34d399, #60d6bc);
 }
 
-#dashboard .dashboard-action-card.violet::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.violet::before {
   background: linear-gradient(135deg, #8b5cf6, #b69cff);
 }
 
-#dashboard .dashboard-action-card.amber::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.amber::before {
   background: linear-gradient(135deg, #f59e0b, #ffc767);
 }
 
-#dashboard .dashboard-action-card:hover {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card:hover {
   transform: translateY(-2px);
   border-color: rgba(47, 111, 237, 0.24);
   box-shadow: 0 18px 34px rgba(37, 99, 235, 0.1);
 }
 
-#dashboard .dashboard-action-card span {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card span {
   font-size: 17px;
   font-weight: 900;
 }
 
-#dashboard .dashboard-action-card small {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card small {
   color: #60738f;
   font-size: 12px;
   line-height: 1.45;
@@ -251,7 +251,7 @@
   #dashboard .dashboard-quick-actions {
     grid-template-columns: 1fr !important;
   }
-  #dashboard .dashboard-action-card {
+  #dashboard :where(.dashboard-action-grid) .dashboard-action-card {
     min-height: 92px;
   }
   #dashboard .dashboard-character-card {
@@ -264,7 +264,7 @@
 /* SHIROHA_WEB_V28_3_HOME_DASHBOARD_REFLOW_END */
 /* SHIROHA_WEB_V28_4_QUICK_CARD_IMAGE_FIT_START
    Web 首页小修：快捷卡配色收敛到蓝白体系，并缩小角色素材，优先完整显示。 */
-#dashboard .dashboard-action-card {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card {
   min-height: 118px !important;
   padding: 16px 12px !important;
   border-color: rgba(47, 111, 237, 0.12) !important;
@@ -272,7 +272,7 @@
   box-shadow: 0 10px 24px rgba(37, 99, 235, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
 }
 
-#dashboard .dashboard-action-card::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card::before {
   width: 40px !important;
   height: 40px !important;
   border-radius: 15px !important;
@@ -280,28 +280,28 @@
   box-shadow: 0 10px 20px rgba(47, 111, 237, 0.16) !important;
 }
 
-#dashboard .dashboard-action-card.blue::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.blue::before {
   background: linear-gradient(135deg, #3f7df2, #8bbcff) !important;
 }
 
-#dashboard .dashboard-action-card.green::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.green::before {
   background: linear-gradient(135deg, #5b9cff, #a8d8ff) !important;
 }
 
-#dashboard .dashboard-action-card.violet::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.violet::before {
   background: linear-gradient(135deg, #6f95f4, #bdccff) !important;
 }
 
-#dashboard .dashboard-action-card.amber::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card.amber::before {
   background: linear-gradient(135deg, #7fa9dd, #c8ddff) !important;
 }
 
-#dashboard .dashboard-action-card span {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card span {
   font-size: 16px !important;
   letter-spacing: 0.01em !important;
 }
 
-#dashboard .dashboard-action-card small {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card small {
   min-height: 0 !important;
   color: #667891 !important;
   font-size: 12px !important;
@@ -388,10 +388,10 @@
 }
 
 @media (max-width: 760px) {
-  #dashboard .dashboard-action-card {
+  #dashboard :where(.dashboard-action-grid) .dashboard-action-card {
     min-height: 88px !important;
   }
-  #dashboard .dashboard-action-card small {
+  #dashboard :where(.dashboard-action-grid) .dashboard-action-card small {
     white-space: normal !important;
   }
   #dashboard .dashboard-character-card .hero-mascot-main {
@@ -624,12 +624,12 @@
   gap: 10px !important;
 }
 
-#dashboard .dashboard-action-card {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card {
   min-height: 104px !important;
   padding: 14px 12px !important;
 }
 
-#dashboard .dashboard-action-card::before {
+#dashboard :where(.dashboard-action-grid) .dashboard-action-card::before {
   width: 36px !important;
   height: 36px !important;
   border-radius: 14px !important;
@@ -992,3 +992,286 @@
 /* SHIROHA_WEB_V29_7_DOCX_IMAGE_EXAM_VERIFIED_END */
 /* SHIROHA_WEB_V29_8_IMPORT_REVIEW_ANALYSIS_AND_LONG_STEM_FIX
    逻辑改动在 app.js；这里保留版本标记，便于确认样式包版本。 */
+/* 首页只在 Web 装配。范围和学习入口共用首屏，其余信息按阅读顺序自然增高。 */
+body:not(.desktop-mist-blue) #dashboard {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 22px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32%;
+  align-content: center;
+  gap: 20px 0;
+  min-height: 208px;
+  padding: 24px 32px;
+  border-radius: 16px;
+  background: url("../media/illus_home_welcome.webp") right 8% bottom -11px/auto 208px no-repeat, radial-gradient(ellipse at 119% 215%, transparent 54%, rgba(255, 255, 255, 0.6705882353) 54.1%, transparent 54.35%), radial-gradient(ellipse at 120% 232%, transparent 58%, rgba(255, 255, 255, 0.6705882353) 58.1%, transparent 58.35%), radial-gradient(circle at 91% 40%, white 2px, transparent 3px), radial-gradient(circle at 68% 24%, white 2px, transparent 3px), linear-gradient(120deg, #e7f2ff, #d9eaff 58%, #edebff);
+}
+body:not(.desktop-mist-blue) #dashboard .home-scope p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #2054b9;
+}
+body:not(.desktop-mist-blue) #dashboard .home-scope h2 {
+  margin: 0 0 4px;
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: 0;
+}
+body:not(.desktop-mist-blue) #dashboard .home-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: #425c79;
+  font-size: 14px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-counts small,
+body:not(.desktop-mist-blue) #dashboard .home-counts b {
+  font: inherit;
+}
+body:not(.desktop-mist-blue) #dashboard .home-counts > span::before {
+  content: "·";
+  margin-right: 8px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-study-actions {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+body:not(.desktop-mist-blue) #dashboard .dashboard-action-card,
+body:not(.desktop-mist-blue) #dashboard .home-review {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 8px 16px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+body:not(.desktop-mist-blue) #dashboard .dashboard-action-card small {
+  display: none;
+}
+body:not(.desktop-mist-blue) #dashboard .home-study-actions .dashboard-action-card {
+  min-width: min(124px, 100%);
+  color: white;
+  background: var(--blue);
+}
+body:not(.desktop-mist-blue) #dashboard .home-study-actions .dashboard-action-card:hover {
+  background: #1d50b3;
+}
+body:not(.desktop-mist-blue) #dashboard .home-review {
+  gap: 4px;
+  color: var(--blue);
+  background: white;
+}
+body:not(.desktop-mist-blue) #dashboard .home-review:disabled {
+  opacity: 1;
+  color: var(--muted);
+  background: #f8faff;
+  cursor: not-allowed;
+}
+body:not(.desktop-mist-blue) #dashboard .home-review:enabled:hover {
+  border-color: var(--blue);
+}
+body:not(.desktop-mist-blue) #dashboard .home-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  margin: 8px 0;
+}
+body:not(.desktop-mist-blue) #dashboard .home-tools button {
+  position: relative;
+  padding: 4px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-tools button:hover {
+  background: var(--blue2);
+  color: var(--blue);
+}
+body:not(.desktop-mist-blue) #dashboard .home-tools button:not(:first-child)::after {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 18px;
+  content: "";
+  background: var(--line);
+}
+body:not(.desktop-mist-blue) #dashboard .home-statistics {
+  padding: 20px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-statistics header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+body:not(.desktop-mist-blue) #dashboard h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0;
+}
+body:not(.desktop-mist-blue) #dashboard .home-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 16px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-stat-grid > div:not(:first-child) {
+  padding-inline-start: clamp(12px, 2vw, 28px);
+  border-inline-start: 1px solid var(--line);
+}
+body:not(.desktop-mist-blue) #dashboard .home-stat-grid b {
+  display: inline-block;
+  margin-top: 6px;
+  font-size: 24px;
+  line-height: 30px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+body:not(.desktop-mist-blue) #dashboard .home-notes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 24px 4px;
+  gap: 16px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-notes h3 {
+  font-size: 14px;
+  line-height: 22px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-notes section:last-child {
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+}
+body:not(.desktop-mist-blue) #dashboard .home-notes p {
+  margin: 6px 0 0;
+}
+body:not(.desktop-mist-blue) #dashboard .home-backup-action .ghost {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 44px !important;
+  margin: -12px 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--blue);
+  font-size: 13px;
+}
+body:not(.desktop-mist-blue) #dashboard .home-backup-action .ghost:hover {
+  text-decoration: underline;
+}
+body:not(.desktop-mist-blue) #dashboard footer {
+  margin-top: 24px;
+  padding: 12px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  body:not(.desktop-mist-blue) #dashboard .home-hero {
+    grid-template-columns: minmax(0, 1fr) 27%;
+    min-height: 176px;
+    gap: 12px 0;
+    padding: 16px;
+    background-position: right 6% top 8px, center, center, center, center, center;
+    background-size: min(25vw, 108px) auto, cover, cover, cover, cover, cover;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-scope p {
+    margin-bottom: 4px;
+    line-height: 20px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-scope h2 {
+    font-size: 23px;
+    line-height: 30px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-counts {
+    font-size: 13px;
+    line-height: 20px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-study-actions {
+    grid-column: 1/-1;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-study-actions button {
+    flex: 1 1 auto;
+    padding: 6px;
+    font-size: 13px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-tools button {
+    font-size: 13px;
+    gap: 4px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-statistics {
+    padding: 16px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-statistics header {
+    margin-bottom: 12px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-stat-grid > div:nth-child(odd) {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-stat-grid b {
+    font-size: 22px;
+    line-height: 26px;
+    margin-top: 4px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-notes {
+    grid-template-columns: 1fr;
+    margin: 20px 4px;
+  }
+  body:not(.desktop-mist-blue) #dashboard .home-notes section:last-child {
+    padding-left: 0;
+    border-left: 0;
+  }
+}
+
+/* 右下角色保留隐藏入口，宽度只使用正文右侧的剩余空间。 */
+@media (min-width: 1321px) {
+  body:not(.desktop-mist-blue) .web-peeking-wrap {
+    width: clamp(44px, 50vw - 640px, 132px);
+  }
+  body:not(.desktop-mist-blue) .web-peeking-toggle {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 4px;
+    transform: none !important;
+    opacity: 1 !important;
+    background: white !important;
+    color: var(--muted) !important;
+  }
+  body:not(.desktop-mist-blue):is(.practice-focus, .exam-focus) .web-peeking-wrap {
+    display: none;
+  }
+}

@@ -26,12 +26,66 @@ async function component(t, desktop = false) {
       + '<label>说明<textarea id="note"></textarea></label><label>题型<select id="type">'
       + '<option value="all">全部题型</option><option value="single">单选题</option>'
       + '<option value="disabled" disabled>不可用题型</option><option value="multiple">多选题</option>'
-      + '</select></label><button id="next">下一项</button></body>',
+      + '</select></label><button id="next" class="primary">下一项</button></body>',
   );
   await addSharedStyles(page);
   if (desktop) { await page.addStyleTag({ path: path.join(WEB_ROOT, '../desktop/frontend/desktop.css') }); }
   return page;
 }
+
+test('Web 表单使用实色主按钮，窄屏仍保留触控高度与键盘焦点', async (t) => {
+  const page = await component(t);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#type').focus();
+  await page.keyboard.press('Tab');
+  const button = page.locator('#next');
+  const style = await button.evaluate((element) => {
+    const css = globalThis.getComputedStyle(element);
+    return {
+      color: css.color,
+      background: css.backgroundColor,
+      image: css.backgroundImage,
+      radius: css.borderRadius,
+      transition: css.transitionDuration,
+      outline: css.outlineWidth,
+      height: element.getBoundingClientRect().height,
+      focused: element.matches(':focus-visible'),
+    };
+  });
+  assert.equal(style.focused, true);
+  assert.equal(style.outline, '2px');
+  assert.equal(style.transition, '0s');
+  assert.equal(style.color, 'rgb(255, 255, 255)');
+  assert.equal(style.background, 'rgb(38, 95, 207)');
+  assert.equal(style.image, 'none');
+  assert.equal(style.radius, '10px');
+  assert.ok(style.height >= 44);
+});
+
+test('触摸设备保留紧凑页码，点击边缘不会误触相邻页', async (t) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 360, height: 800 } });
+  t.after(() => page.close());
+  await page.setContent(
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+      + '<nav class="list-pagination"><div class="list-pagination-controls">'
+      + '<div class="list-page-numbers is-compact">'
+      + '<button class="list-page-button">1</button><button class="list-page-button">2</button>'
+      + '<button class="list-page-button">3</button></div>'
+      + '<select class="list-page-size"><option>10 条/页</option></select></div></nav>',
+  );
+  await addSharedStyles(page);
+  const middle = page.getByRole('button', { name: '2' });
+  const box = await middle.boundingBox();
+  assert.equal(box.width, 28);
+  assert.equal(box.height, 30);
+  for (const x of [-21, 21]) {
+    for (const y of [-21, 21]) {
+      await page.touchscreen.tap(box.x + (box.width / 2) + x, box.y + (box.height / 2) + y);
+      assert.equal(await page.evaluate(() => globalThis.document.activeElement.textContent), '2');
+    }
+  }
+  assert.ok((await page.locator('select').boundingBox()).height >= 44);
+});
 
 for (const desktop of [false, true]) {
   test(`${desktop ? '桌面' : 'Web'}下拉菜单具有统一浮层、选中提示和禁用态`, async (t) => {
@@ -48,7 +102,7 @@ for (const desktop of [false, true]) {
     }));
     assert.equal(style.appearance, 'base-select');
     // 输入控件圆角统一由 --field-radius 提供，select 必须与同页 input、textarea 同值。
-    assert.equal(style.radius, '14px');
+    assert.equal(style.radius, desktop ? '14px' : '10px');
     assert.equal(style.inputRadius, style.radius);
     assert.equal(style.textareaRadius, style.radius);
     assert.equal(style.popup, '8px');

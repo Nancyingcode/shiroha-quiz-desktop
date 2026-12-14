@@ -184,10 +184,41 @@
       <button class="primary" id="export-selected-banks-v23" type="button">${i18n.html('banks.exportSelected')}</button>
       <button class="ghost danger" id="delete-selected-banks-v32" type="button">${i18n.html('banks.deleteSelected')}</button>
     </div>
-    <div id="export-bank-summary-v23" class="notice warn">${i18n.html('banks.chooseToManage')}</div>
+    <div id="export-bank-summary-v23" class="notice warn" role="status">${i18n.html('banks.chooseToManage')}</div>
   </div>`);
+      arrangeWebBankTools(bankList);
       bindBankManagementToolbar();
       renderBankToolbarV28();
+    }
+
+    // 仅在 Web 首次装配时移动原控件，让 Tab 顺序与操作对象一致，后续切库保留节点和输入。
+    function arrangeWebBankTools(bankList) {
+      const page = $('body:not(.desktop-mist-blue) #banks');
+      if (!page) {
+        return;
+      }
+
+      const toolbar = $('#bank-bulk-export-panel-v23');
+      const fields = $('.bank-name-fields');
+      const actions = $('#rename-bank-btn').parentElement;
+      $('#dedupe-btn').before($('#new-empty-bank-btn'));
+      actions.append($('#dedupe-btn'), $('#export-json-btn'));
+      $('#bank-practice-scope-v8916').after($('.bank-current-bar-v28'));
+      const sort = $('#bank-sort-mode').closest('label');
+      i18n.bindText(sort.querySelector('span'), 'banks.sort');
+      const heading = toolbar.querySelector('.section-head');
+      i18n.bindText(heading.querySelector('h3'), 'banks.bulk');
+      heading.querySelector('.muted').hidden = true;
+      heading.append(sort);
+
+      bankList.insertAdjacentHTML('afterend', `<section class="bank-current-tools">
+        <h3>${i18n.html('banks.manageCurrent')}</h3>
+        <div class="bank-merge-tools"></div>
+      </section>`);
+      const merge = page.querySelector('.bank-merge-tools');
+      merge.before(fields, actions);
+      merge.append($('#merge-bank-select').closest('label'), $('#merge-bank-btn'));
+      $('#select-bank-question-page').before($('#bank-question-selection'));
     }
 
     // 题库卡片和批量工具栏共享当前选择，删除和导出只在触发时取值。
@@ -297,7 +328,7 @@
           const bankScope = scope.type === PRACTICE_SCOPE_BANK_V8916 && scope.value === b.id;
           const checked = getExportSelection().has(b.id);
           return `<article class="bank-item bank-item-compact-v28 ${active ? 'active-bank' : ''} ${checked ? 'selected-bank-v28' : ''}">
-        <label class="bank-bulk-check-v23 bank-card-check-v28" ${i18n.attribute('title', 'banks.selectBank')}><input type="checkbox" data-bank-bulk-v23="${esc(b.id)}" ${checked ? 'checked' : ''}></label>
+        <label class="bank-bulk-check-v23 bank-card-check-v28" ${i18n.attribute('title', 'banks.selectBank')}><input type="checkbox" data-bank-bulk-v23="${esc(b.id)}" ${i18n.attribute('aria-label', 'banks.selectNamed', { name: b.name })} ${checked ? 'checked' : ''}></label>
         <div class="bank-card-main-v28"><div class="bank-card-title-v28"><b>${esc(b.name)}</b>${active ? `<span class="source-badge">${i18n.html('scope.bank')}</span>` : ''}${bankScope ? `<span class="practice-scope-badge-v8916">${i18n.html('scope.practice')}</span>` : ''}</div><p class="muted bank-card-meta-v28">${i18n.html('banks.bankStats', { total: b.questions.length, single: stats.single, multiple: stats.multiple + stats.multi, judge: stats.judge, blank: stats.blank, short: stats.short, created: fmt(b.createdAt || now()) })}</p></div>
         <div class="bank-card-actions-v33"><button class="ghost mini-btn" data-openbank="${esc(b.id)}" type="button">${i18n.html(active && bankScope ? 'banks.active' : 'banks.activate')}</button><details class="bank-more-menu-v28"><summary data-bank-menu="${esc(b.id)}" ${i18n.attribute('aria-label', 'banks.moreActions')}>${i18n.html('common.more')}</summary><div class="bank-more-panel-v28"><button class="ghost" data-editbank-v45="${esc(b.id)}" type="button">${i18n.html('banks.moveGroup')}</button><button class="ghost" data-copybank="${esc(b.id)}" type="button">${i18n.html('common.copy')}</button><button class="ghost" data-exportbank="${esc(b.id)}" type="button">${i18n.html('banks.exportSingle')}</button></div></details><button class="ghost danger mini-btn bank-delete-quick-v32" data-delbank="${esc(b.id)}" type="button" ${i18n.attribute('title', 'banks.deleteSingle')}>${i18n.html('common.delete')}</button></div>
       </article>`;
@@ -353,6 +384,17 @@
       const sel = $('#bank-current-select-v28');
       if (!sel) {
         return;
+      }
+
+      const page = $('body:not(.desktop-mist-blue) #banks');
+      const hasQuestions = state.banks.some((bank) => bank.questions.length);
+      if (page && page.classList.contains('has-questions') !== hasQuestions) {
+        page.classList.toggle('has-questions', hasQuestions);
+        const builtIn = $('#builtin-bank-panel-v252');
+        if (builtIn) {
+          const anchor = hasQuestions ? $('.bank-current-tools') : $('.bank-art-strip');
+          anchor.after(builtIn);
+        }
       }
 
       const old = state.activeBankId;

@@ -189,8 +189,78 @@
       select.disabled = !banks.length;
     }
 
+    // 两种来源共享预览和保存动作，阶段取自实际草稿，不能从筛选后的可见行数推断。
+    function syncWebImportStages() {
+      const stages = $('body:not(.desktop-mist-blue) .import-stage-tags');
+      if (!stages) {
+        return;
+      }
+
+      const editing = Boolean(currentEditor());
+      const canReview = importDraft.questions.length > 0 || editing;
+      const saving = $('#confirm-import-btn').getAttribute('aria-busy') === 'true';
+      let stage = canReview ? 'review' : 'source';
+      if (canReview && saving) {
+        stage = 'save';
+      }
+
+      let saveLabel = $('#import-save-mode-v59')?.value === 'append' ? 'import.stepAppend' : 'import.stepBank';
+      if (editing) {
+        saveLabel = 'import.stepEdit';
+      }
+
+      i18n.bindText(stages.querySelector('[data-stage="save"]'), saveLabel);
+      for (const tag of stages.querySelectorAll('[data-stage]')) {
+        const active = tag.dataset.stage === stage;
+        tag.classList.toggle('active', active);
+        if (active) {
+          tag.setAttribute('aria-current', 'step');
+        } else {
+          tag.removeAttribute('aria-current');
+        }
+      }
+
+      $$('.import-review-link').forEach((link) => {
+        link.hidden = !canReview;
+      });
+    }
+
+    // 两个确认按钮继续指向同一事务。长预览在表格两端保留入口，原文区只引导用户先核对。
+    function mountWebImportReview() {
+      const header = $('body:not(.desktop-mist-blue) .import-preview-title-v5981 h2');
+      if (!header || $('.import-confirm-actions')) {
+        return;
+      }
+
+      header.tabIndex = -1;
+      for (const button of [$('#confirm-import-btn'), $('#dual-confirm-import-btn')]) {
+        button.insertAdjacentHTML('beforebegin', `<button type="button" class="ghost import-review-link" hidden>
+          ${i18n.html('import.jumpToReview')}</button>`);
+        button.previousElementSibling.onclick = () => {
+          header.focus({ preventScroll: true });
+          header.scrollIntoView({ block: 'start' });
+        };
+      }
+
+      const table = $('#import-preview').closest('.table-wrap');
+      table.insertAdjacentHTML('beforebegin', '<div class="form-grid import-destination"></div>');
+      const destination = $('.import-destination');
+      for (const id of ['import-bank-name', 'import-bank-group-v58', 'import-save-mode-v59', 'import-target-bank-v59']) {
+        destination.append($(`#${id}`).closest('label'));
+      }
+
+      const quickConfirm = $('#dual-confirm-import-btn');
+      quickConfirm.classList.replace('primary', 'ghost');
+      table.before(quickConfirm);
+      table.insertAdjacentHTML('afterend', `<div class="actions import-confirm-actions">
+        <span class="muted">${i18n.html('import.confirmHint')}</span></div>`);
+      $('.import-confirm-actions').append($('#confirm-import-btn'));
+      syncWebImportStages();
+    }
+
     // 根据新增、追加和二次编辑模式同步目标题库控件状态。
     function syncImportAppendUiV59() {
+      syncWebImportStages();
       const mode = $('#import-save-mode-v59');
       const modeLabel = mode?.closest('label');
       const targetLabel = $('#import-target-bank-label-v59');
@@ -835,6 +905,7 @@ D. 高速通过积水路段`;
 
     // 在启动或恢复重入时接回原有控件，输入监听仍按节点只挂载一次。
     function bind() {
+      mountWebImportReview();
       bindFileFieldsV615();
       bindBankName();
       bindSingleImport();
@@ -860,6 +931,7 @@ D. 高速通过积水路段`;
       renderBankGroups: renderBankGroupDatalistV58,
       refreshAppendTarget,
       syncAppend: syncImportAppendUiV59,
+      syncStages: syncWebImportStages,
       applyTable: applyTableImportResultV49,
       parseImport,
       parseTextQuestions,

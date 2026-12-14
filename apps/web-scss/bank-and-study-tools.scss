@@ -803,3 +803,153 @@ body.practice-focus.practice-rail-collapsed-v34 #practice-card > .practice-side-
   transform:none !important;
 }
 /* SHIROHA_V61_1_ROLE_ART_CENTER_RESTORE_END */
+
+/* Web 题库页用一层白底承载整组题库，当前库和练习范围分别标记。 */
+body:not(.desktop-mist-blue) #banks {
+  &.has-questions .bank-art-strip { display:none !important; }
+  .bank-scope-status-v8916 {
+    margin:0 0 12px;
+    padding:8px 12px;
+    gap:4px 12px;
+    border:0;
+    background:var(--blue2);
+    color:var(--ink);
+    border-radius:var(--field-radius);
+    overflow-wrap:anywhere;
+  }
+  .bank-scope-status-v8916 > div { min-width:0; flex-wrap:wrap; gap:4px 6px; }
+  .bank-scope-status-v8916 :is(b,span,small) { font-size:13px; color:var(--ink); }
+  .bank-current-bar-v28 {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));
+    align-items:center;
+    gap:8px 16px;
+    margin:0 0 12px;
+  }
+  .bank-current-bar-v28 label { grid-template-columns:auto minmax(0,1fr); align-items:center; }
+  .bank-manage-toolbar-v28, .builtin-bank-card-v252 {
+    margin:12px 0;
+    padding:12px 0 0 !important;
+    background:none !important;
+    border:0 !important;
+    border-top:1px solid var(--line) !important;
+    border-radius:0 !important;
+    box-shadow:none !important;
+  }
+  .section-head {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:8px;
+    margin:0 0 12px;
+  }
+  .compact-head-v23 label { display:flex; align-items:center; gap:8px; min-width:0; }
+  .compact-head-v23 select { width:auto; min-width:0; }
+  .bank-group-badge-v58, .practice-scope-badge-v8916 { color:var(--blue); background:var(--blue2); }
+  .bank-list { gap:16px; }
+  .bank-group-section-v58 { min-width:0; margin:0; }
+  .bank-group-head-v58 {
+    gap:8px;
+    flex-wrap:wrap;
+    padding:8px;
+    background:var(--bg);
+    border-radius:var(--field-radius);
+    overflow-wrap:anywhere;
+  }
+  .bank-group-actions-v8916 { gap:8px; }
+  .bank-group-list-v58 { gap:0; grid-template-columns:minmax(0,1fr); }
+  .bank-item-compact-v28 {
+    grid-template-columns:44px minmax(0,1fr) auto !important;
+    padding:12px 0 !important;
+    gap:8px;
+    border:none !important;
+    border-radius:0 !important;
+    border-bottom:1px solid var(--line) !important;
+    box-shadow:none !important;
+    background:var(--card) !important;
+  }
+  .bank-card-check-v28 { display:grid; place-items:center; align-self:start; width:44px; min-height:44px; }
+  :is(.bank-card-check-v28,.bank-toolbar-actions-v28) input[type="checkbox"] {
+    width:18px !important;
+    height:18px !important;
+    min-height:0 !important;
+    margin:0;
+  }
+  .bank-card-title-v28 b { font-size:16px; overflow-wrap:anywhere; color:var(--ink); }
+  .bank-card-meta-v28 { font-size:13px; line-height:20px; }
+  .bank-card-actions-v33 {
+    width:auto !important;
+    min-width:0 !important;
+    max-width:100% !important;
+    align-items:flex-start !important;
+    flex-direction:row !important;
+    flex-wrap:wrap !important;
+    gap:8px !important;
+  }
+  .bank-card-actions-v33 :is([data-openbank],.bank-more-menu-v28,summary,.bank-delete-quick-v32) {
+    width:auto !important;
+    min-width:44px !important;
+    max-width:100% !important;
+    min-height:44px !important;
+    height:auto !important;
+    max-height:none !important;
+    white-space:normal !important;
+    line-height:20px !important;
+    font-size:13px !important;
+    border-radius:var(--field-radius) !important;
+    box-shadow:none !important;
+  }
+  .bank-card-actions-v33 :is(button,summary) { padding:8px 12px !important; }
+  .bank-card-actions-v33 summary { color:var(--ink); border-color:var(--line); }
+  .bank-current-tools { margin-block:24px; }
+  .bank-name-fields { grid-template-columns:repeat(2,minmax(0,1fr)); margin:12px 0; }
+  .bank-merge-tools {
+    margin-top:16px;
+    padding-top:16px;
+    border-top:1px solid var(--line);
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:end;
+    gap:12px;
+  }
+  .bank-merge-tools :is(select,label) { min-width:0; width:100%; }
+  .bank-search-controls { margin:16px 0; }
+  .bank-question-actions { gap:8px; margin:0 0 16px; }
+  .actions .danger { margin-inline-start:auto; }
+  .bank-toolbar-actions-v28 { margin:0 0 12px; padding-top:0; gap:8px; }
+  .bank-toolbar-actions-v28 > :is(label,button) { margin-block:0; }
+  .bank-manage-toolbar-v28 .notice { padding:8px 12px; margin:0; }
+  .bank-toolbar-actions-v28 .check-line-v23 { min-height:44px; }
+}
+
+@media (max-width:900px) {
+  body:not(.desktop-mist-blue) #banks {
+    .bank-item-compact-v28 { grid-template-columns:44px minmax(0,1fr) !important; }
+    .bank-card-actions-v33 {
+      grid-column:1 / -1 !important;
+      grid-row:auto !important;
+      justify-self:stretch !important;
+      justify-content:flex-start !important;
+    }
+    .bank-card-actions-v33 .bank-delete-quick-v32 { margin-inline-start:auto !important; }
+    .bank-card-actions-v33 .bank-more-menu-v28[open] { display:block !important; }
+    .bank-more-panel-v28 {
+      position:static;
+      width:100%;
+      min-width:0 !important;
+      margin-top:8px;
+      box-shadow:none;
+      border-radius:var(--field-radius);
+    }
+    .bank-more-panel-v28 button { min-height:44px !important; }
+    .bank-merge-tools { grid-template-columns:minmax(0,1fr); }
+    .bank-toolbar-actions-v28, .bank-question-actions, .bank-current-tools .actions {
+      display:flex !important;
+      flex-wrap:wrap;
+    }
+    .actions :is(button,.check-line-v23) {
+      width:auto;
+      flex:1 1 auto;
+      padding:8px 12px;
+    }
+  }
+}

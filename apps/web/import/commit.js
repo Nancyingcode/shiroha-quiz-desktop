@@ -43,6 +43,7 @@
       showNotice,
       toast,
       warnDev,
+      syncStages,
     },
   }) {
     // 两个确认入口共享在途提交，正文预读到草稿清理期间只接收一次确认。
@@ -68,12 +69,15 @@
         return { button, text, disabled };
       });
 
+      syncStages();
       return /* 恢复时使用本次提交各自记录的按钮状态。 */ () => {
         for (const { button, text, disabled } of prior) {
           button.textContent = text;
           button.disabled = disabled;
           button.removeAttribute('aria-busy');
         }
+
+        syncStages();
       };
     }
 

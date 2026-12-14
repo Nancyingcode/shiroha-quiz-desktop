@@ -153,6 +153,9 @@ test('两个确认入口共用追加，写入失败回滚并保留草稿，重�
 
   const single = page.locator('#confirm-import-btn');
   const dual = page.locator('#dual-confirm-import-btn');
+  const stage = page.locator('.stage-tag[aria-current="step"]');
+  await single.focus();
+  assert.deepEqual(await stage.allTextContents(), ['2 核对结果']);
   await single.click();
   await page.waitForFunction(() => globalThis.__appendStorage.reads.length > 0);
   await dual.click();
@@ -160,6 +163,7 @@ test('两个确认入口共用追加，写入失败回滚并保留草稿，重�
     globalThis.__appendStorage.releaseRead();
   });
   await page.waitForFunction(() => typeof globalThis.__appendStorage.failWrite === 'function');
+  assert.deepEqual(await stage.allTextContents(), ['3 追加到题库']);
   for (const button of [single, dual]) {
     assert.equal(await button.isDisabled(), true);
     assert.equal(await button.getAttribute('aria-busy'), 'true');
@@ -171,6 +175,7 @@ test('两个确认入口共用追加，写入失败回滚并保留草稿，重�
   });
   await page.locator('#app-toast p').filter({ hasText: '模拟追加写入失败' }).waitFor();
   await page.locator('body[data-storage-state="ready"]').waitFor();
+  assert.deepEqual(await stage.allTextContents(), ['2 核对结果']);
   for (const button of [single, dual]) {
     assert.equal(await button.isEnabled(), true);
     assert.equal(await button.getAttribute('aria-busy'), null);
