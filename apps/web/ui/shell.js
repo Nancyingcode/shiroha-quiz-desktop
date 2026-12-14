@@ -34,6 +34,175 @@
         .includes(current);
       topbar.classList.toggle('is-hidden-by-view', hideTopbar);
     }
+
+    if (!document.body.classList.contains('desktop-mist-blue')) {
+      syncWebNavigation(current);
+    }
+  }
+
+  // 复盘没有独立导航入口，返回训练记录的路径仍由“更多”标识。
+  function syncWebNavigation(current) {
+    const dialog = document.getElementById('nav-dialog');
+    const more = document.getElementById('nav-more');
+    const target = current === 'training-review' ? 'records' : current;
+    document.querySelectorAll('.nav').forEach(/* 导航在不同宽度下分属侧栏或对话框。 */ (button) => {
+      if (button.dataset.view === target) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    });
+
+    if (!more.hidden && dialog.querySelector('[aria-current="page"]')) {
+      more.setAttribute('aria-current', 'page');
+    } else {
+      more.removeAttribute('aria-current');
+    }
+  }
+
+  // 原生对话框隔离背景；首尾显式回环，避免 Tab 离开页面进入浏览器工具栏。
+  function cycleNavigation(event) {
+    if (event.key !== 'Tab') {
+      return;
+    }
+
+    const buttons = event.currentTarget.querySelectorAll('button');
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey && event.target === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && event.target === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  // 临时导航只移动已绑定的按钮，不触发切页、重绘表单或写入宽屏偏好。
+  function bindWebNavigation() {
+    const side = document.querySelector('.side');
+    const dialog = document.getElementById('nav-dialog');
+    const menu = document.getElementById('nav-menu');
+    const more = document.getElementById('nav-more');
+    const phone = window.matchMedia('(max-width:720px)');
+    const wide = window.matchMedia('(min-width:1100px)');
+    const primary = ['dashboard', 'banks', 'practice', 'wrongbook'];
+    const short = { banks: 'nav.shortBanks', practice: 'nav.shortPractice', wrongbook: 'nav.shortWrongbook' };
+    const groupStarts = { banks: 'nav.learn', wrongbook: 'nav.review', import: 'nav.tools' };
+    const entries = [...side.querySelectorAll('.nav')];
+    const byView = new Map(entries.map((button) => [button.dataset.view, button]));
+    const grouped = [
+      'dashboard', 'banks', 'practice', 'exam', 'wrongbook', 'favorites', 'records', 'import', 'ai-settings', 'settings',
+    ];
+    entries.forEach((button) => i18n.bindAttribute(button, 'aria-label', button.dataset.i18n));
+
+    document.querySelector('.active-bank-label').hidden = false;
+    i18n.bindAttribute(document.getElementById('active-bank-select'), 'aria-label', 'scope.bank');
+    i18n.bindAttribute(document.getElementById('save-all-btn'), 'aria-label', 'shell.save');
+
+    // 仅在跨越布局断点时重新分配入口，普通窗口变化保留对话框和焦点。
+    function layout() {
+      const wasOpen = dialog.open;
+      const previous = document.activeElement;
+      const toggle = document.getElementById('sidebar-toggle');
+      const navigationFocused = previous === menu || previous === toggle || side.contains(previous) || wasOpen;
+      if (wasOpen) {
+        dialog.close();
+      }
+
+      menu.hidden = phone.matches || wide.matches;
+      more.hidden = !phone.matches;
+      side.querySelectorAll('.nav-group').forEach((label) => label.remove());
+
+      const order = phone.matches ? entries : grouped.map((view) => byView.get(view));
+      // 手机按原顺序列出次要入口；宽屏按任务分组，阅读和键盘顺序保持一致。
+      for (const button of order) {
+        const { view } = button.dataset;
+        const compact = phone.matches && short[view];
+        i18n.bindText(button, compact || button.dataset.i18nAriaLabel);
+        if (wide.matches && groupStarts[view]) {
+          const label = document.createElement('span');
+          label.className = 'nav-group';
+          i18n.bindText(label, groupStarts[view]);
+          side.insertBefore(label, more);
+        }
+
+        const inSide = wide.matches || (phone.matches && primary.includes(view));
+        if (inSide) {
+          side.insertBefore(button, more);
+        } else {
+          dialog.append(button);
+        }
+      }
+
+      syncWebNavigation(document.body.dataset.activeView || 'dashboard');
+      if (navigationFocused) {
+        const visible = wide.matches ? toggle : document.querySelector('#nav-more:not([hidden]), #nav-menu:not([hidden])');
+        visible?.focus({ preventScroll: true });
+      }
+    }
+
+    // 软键盘可能只缩小可视区域。底栏仍固定在布局视口时，按两者中较高的边界留出输入位置。
+    function keepFieldVisible() {
+      const field = document.activeElement;
+      if (!phone.matches || !field?.matches('.view.active :is(input,textarea)') || field.closest('dialog')) {
+        return;
+      }
+
+      const bar = side.getBoundingClientRect();
+      if (!bar.height) {
+        return;
+      }
+
+      const viewport = window.visualViewport;
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = Math.min(bar.top, top + (viewport?.height ?? window.innerHeight));
+      const box = field.getBoundingClientRect();
+      const gap = 8;
+      const shift = Math.min(box.top - top - gap, box.bottom - bottom + gap);
+      if (shift > 0) {
+        window.scrollBy({ top: shift, behavior: 'instant' });
+      }
+    }
+
+    // 等切页守卫允许导航后才把焦点移到目标内容，取消确认时仍可继续操作菜单。
+    function leaveMenu() {
+      dialog.close();
+      const view = document.querySelector('.view.active');
+      view.tabIndex = -1;
+      view.focus({ preventScroll: true });
+    }
+
+    // 点击当前页时业务层不触发切页，也需要关闭菜单。
+    dialog.addEventListener('click', (event) => {
+      if (dialog.open && event.target.closest('.nav.active')) {
+        leaveMenu();
+      }
+    });
+
+    dialog.querySelector('button').onclick = () => dialog.close();
+
+    dialog.addEventListener('keydown', cycleNavigation);
+    dialog.addEventListener('close', () => {
+      more.setAttribute('aria-expanded', 'false');
+      menu.setAttribute('aria-expanded', 'false');
+    });
+
+    // 打开时优先定位当前页面，没有对应次级项时从首项开始。
+    function open(event) {
+      event.currentTarget.setAttribute('aria-expanded', 'true');
+      dialog.showModal();
+      const item = dialog.querySelector('[aria-current="page"]') || dialog.querySelector('.nav');
+      item.focus();
+    }
+
+    more.onclick = open;
+    menu.onclick = open;
+    phone.addEventListener('change', layout);
+    wide.addEventListener('change', layout);
+    (window.visualViewport || window).addEventListener('resize', keepFieldVisible);
+    layout();
+    return leaveMenu;
   }
 
   // 导航开关的名称和按下状态跟随侧栏，即使切换由专注模式发起。
@@ -82,6 +251,7 @@
   // 实例与文档同寿命，恢复业务数据时继续使用同一份侧栏和答题栏监听。
   function create({ preferences, status }) {
     let focusRailSyncBound = false;
+    let leaveMenu;
 
     // 侧栏状态与按钮同步，只有调用者显式请求时才保存偏好。
     function setSidebarCollapsed(collapsed, persist = false) {
@@ -129,6 +299,10 @@
       button.type = 'button';
       button.className = 'sidebar-toggle';
       document.body.appendChild(button);
+      if (!document.body.classList.contains('desktop-mist-blue')) {
+        leaveMenu = bindWebNavigation();
+      }
+
       const stored = preferences.sidebar();
       setSidebarCollapsed(stored, false);
       button.onclick = () => {
@@ -196,7 +370,13 @@
       collapseSidebarForFocus,
       restoreSidebarAfterFocus,
       bindRail,
-      updateView,
+      updateView(viewId) {
+        updateView(viewId);
+        if (document.getElementById('nav-dialog')?.open) {
+          leaveMenu();
+        }
+      },
+
       resetScroll,
     };
   }

@@ -1486,7 +1486,14 @@
     makeId,
     now,
     onImported: importDraftPersistence.imported,
-    view: { select: $, renderAll, showNotice, toast, warnDev },
+    view: {
+      select: $,
+      renderAll,
+      showNotice,
+      toast,
+      warnDev,
+      syncStages: () => importPage.syncStages(),
+    },
   });
 
   // 切页释放缓存时保留考试、练习和编辑草稿的原始题面，供交卷和逐题冲突检查使用。

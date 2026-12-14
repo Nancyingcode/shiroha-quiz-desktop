@@ -46,6 +46,8 @@
     normalizeWebQuestionType,
     normalizeBlankAnswersV58914,
   }) {
+    const webLayout = !globalThis.document?.body?.classList?.contains('desktop-mist-blue');
+
     // 富文本题目首次显示时按需插入必要样式，后续渲染复用同一份。
     function ensureRichQuestionContentStylesV55() {
       if (typeof document === 'undefined' || document.getElementById('shiroha-rich-question-style-v55')) {
@@ -485,13 +487,32 @@
       return type ? esc(type) : i18n.html('question.unknown');
     }
 
+    // 切换语言时保留已挂载的答题控件，仅在当前语言下题型与分类完全同名时合并显示。
+    function categoryPill(q) {
+      const category = q.category ? esc(q.category) : i18n.html('question.uncategorized');
+      const type = normalizeWebQuestionType(q.type);
+      const names = globalThis.ShirohaI18nMessages[`question.${type}`];
+      const classes = ['pill'];
+      if (names && q.category === names[0]) {
+        classes.push('same-type-zh');
+      }
+
+      if (names && q.category === names[1]) {
+        classes.push('same-type-en');
+      }
+
+      return `<span class="${classes.join(' ')}">${category}</span>`;
+    }
+
     // 将题干、选项及答案输入统一构造成页面片段，模式只决定操作和元数据。
     function questionHtml(q, examMode, idx = 0, practiceItem = null) {
       const copy = i18n;
-      const source = practiceItem ? practiceSourceMeta(practiceItem) : '';
-      const typeLabel = practiceTypeLabel(q.type);
-      const category = q.category ? esc(q.category) : copy.html('question.uncategorized');
-      const meta = `<div class="qmeta">${source}<span class="pill">${typeLabel}</span><span class="pill">${category}</span>${examMode ? `<span class="pill">${i18n.html('question.pointsValue', { count: scoreOf(q) })}</span>` : ''}</div><div class="question-title">${examMode ? `${idx}. ` : ''}${renderQuestionBodyV83(q)}</div>`;
+      const source = practiceItem && (!examMode || webLayout) ? practiceSourceMeta(practiceItem) : '';
+      const type = `<span class="pill question-type">${practiceTypeLabel(q.type)}</span>`;
+      const heading = webLayout ? `${type}${source}` : `${source}${type}`;
+      const points = examMode ? `<span class="pill">${copy.html('question.pointsValue', { count: scoreOf(q) })}</span>` : '';
+      const meta = `<div class="qmeta">${heading}${categoryPill(q)}${points}</div>
+        <div class="question-title">${examMode ? `${idx}. ` : ''}${renderQuestionBodyV83(q)}</div>`;
       if (isMultiBlankQuestionV58914(q)) {
         const inputs = q.blankAnswers.map(/* 每个空保留自己的序号及输入控件。 */ (_, index) => {
           const values = { number: index + 1 };
@@ -727,6 +748,17 @@
       return `${copy.html('question.userAnswer')}${response}｜${copy.html('question.referenceAnswer')}${esc(reference)}`;
     }
 
+    // 空白作答、未保存作答和单选题均不推断为多选漏选。
+    function correctChoiceLabel(q, chosen, selected, review) {
+      if (review && selected) {
+        return 'question.rightSelected';
+      }
+
+      const missed = webLayout && !selected && normalizeWebQuestionType(q.type) === 'multiple'
+        && hasAnswerValueV58914(chosen);
+      return missed ? 'question.missedChoice' : 'question.rightChoice';
+    }
+
     // 已判题的选择项同时标记标准答案和用户误选，文本题走独立反馈。
     function markOptions(root, q, chosen) {
       if (isTextType(q.type)) {
@@ -735,10 +767,18 @@
 
       $$(`${root} .option`).forEach(/* 以选项键关联标准答案和当前作答，保持题目提供的选项顺序。 */ (o) => {
         const k = o.dataset.key;
+        const selected = chosen.includes(k);
+        let status = '';
         if (q.answer.includes(k)) {
           o.classList.add('correct');
-        } else if (chosen.includes(k)) {
+          status = correctChoiceLabel(q, chosen, selected, false);
+        } else if (selected) {
           o.classList.add('wrong');
+          status = 'question.currentChoice';
+        }
+
+        if (webLayout && status && !o.querySelector('.review-option-status')) {
+          o.insertAdjacentHTML('beforeend', `<span class="review-option-status">${i18n.html(status)}</span>`);
         }
       });
     }
@@ -773,6 +813,15 @@
       const missingKeys = { 未作答: 'question.notAnswered', 未记录: 'question.notRecorded' };
       const missingKey = Object.hasOwn(missingKeys, missingChoice) && missingKeys[missingChoice];
       const missing = missingKey ? copy.html(missingKey) : esc(missingChoice);
+      if (webLayout) {
+        const userLabel = user ? 'question.wrongAnswer' : 'question.recordedChoice';
+        return `<div class="review-answer-summary">
+          <div class="review-answer-wrong"><span>${copy.html(userLabel)}</span>
+            <b class="review-answer-value">${user ? esc(user) : missing}</b></div>
+          <div class="review-answer-correct"><span>${copy.html('question.correctAnswer')}</span>
+            <b class="review-answer-value">${correct}</b></div></div>`;
+      }
+
       return `<div class="review-answer-summary">
         <div class="review-answer-correct"><b class="review-answer-value">${correct}</b><span>${copy.html('question.correctAnswer')}</span></div>
         <div class="review-answer-wrong"><b class="review-answer-value">${user ? esc(user) : missing}</b><span>${copy.html('question.wrongAnswer')}</span></div></div>`;
@@ -794,7 +843,7 @@
         }
 
         if (correct) {
-          status = selected ? 'question.rightSelected' : 'question.rightChoice';
+          status = correctChoiceLabel(q, chosen, selected, true);
           className = 'correct';
         }
 

@@ -45,15 +45,24 @@
       <button class="nav" data-view="records" data-i18n="nav.records">训练记录</button>
       <button class="nav" data-view="ai-settings" data-i18n="nav.ai">AI 设置</button>
       <button class="nav" data-view="settings" data-i18n="nav.settings">设置/导出</button>
+      <button type="button" id="nav-more" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-dialog" data-i18n="nav.more" hidden>更多</button>
     </aside>
 
     <main class="main">
+      <button type="button" id="nav-menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="nav-dialog" data-i18n="nav.menu" hidden>菜单</button>
+      <dialog id="nav-dialog" aria-labelledby="nav-title">
+        <div class="nav-dialog-head">
+          <h2 id="nav-title" data-i18n="nav.menu">菜单</h2>
+          <button type="button" data-i18n="dialog.close">关闭</button>
+        </div>
+      </dialog>
       <header class="topbar">
         <div>
           <p class="kicker">Shiroha Quiz</p>
           <h1 id="page-title">首页</h1>
         </div>
         <div class="top-actions">
+          <label for="active-bank-select" class="active-bank-label" data-i18n="scope.bank" hidden>当前题库</label>
           <select id="active-bank-select" aria-label="活动题库" data-i18n-aria-label="shell.bankSelector"></select>
           <button id="save-all-btn" class="ghost" data-i18n="shell.save">保存数据</button>
         </div>
@@ -128,6 +137,49 @@
             <div class="actions dashboard-card-actions"><button type="button" class="ghost" onclick="var n=document.querySelector('.nav[data-view=&quot;settings&quot;]');if(n)n.click();" data-i18n="home.goToSettings">去设置/导出</button></div>
           </div>
         </div>
+
+        <div class="web-home" hidden>
+          <div class="home-hero">
+            <div class="home-scope">
+              <p data-i18n="scope.current">当前练习范围</p>
+              <h2><b></b></h2>
+              <div class="home-counts">
+                <small><span class="home-bank-count"></span><span data-home-part="#stat-total"></span> <span class="home-question-unit"></span></small>
+                <span><span data-home-part="#stat-wrong"></span> <span class="home-wrong-unit"></span></span>
+              </div>
+            </div>
+            <div class="home-study-actions">
+              <span data-home-part=".dashboard-action-card.blue"></span>
+              <span data-home-part="#start-due-review"></span>
+            </div>
+          </div>
+          <div class="home-tools" role="group" aria-label="首页快捷入口" data-i18n-aria-label="home.shortcuts">
+            <span data-home-part=".dashboard-action-card.green"></span>
+            <span data-home-part=".dashboard-action-card.violet"></span>
+            <span data-home-part=".dashboard-action-card.amber"></span>
+          </div>
+          <section class="home-statistics">
+            <header><h3 data-i18n="home.stats">学习统计</h3><span data-i18n="home.allHistory">全部记录</span></header>
+            <div class="home-stat-grid">
+              <div><span data-i18n="home.today">今日练习</span><div><span data-home-part="#stat-today-count"></span> <span class="home-today-unit"></span></div></div>
+              <div><span data-i18n="home.todayRate">今日正确率</span><div><span data-home-part="#stat-today-rate"></span></div></div>
+              <div><span data-i18n="home.practiceCount">总练习次数</span><div><span data-home-part="#stat-total-practice"></span> <span class="home-round-unit"></span></div></div>
+              <div><span data-i18n="home.records">记录数</span><div><span data-home-part="#stat-records"></span> <span class="home-record-unit"></span></div></div>
+            </div>
+          </section>
+          <div class="home-notes">
+            <section>
+              <h3 data-i18n="home.tips">学习建议</h3>
+              <p data-i18n="home.tipSequence">先顺序练习建立题感，再用随机练习检查薄弱点。</p>
+            </section>
+            <section>
+              <h3 data-i18n="home.backup">数据备份</h3>
+              <p><span data-i18n="home.browserBackup">数据保存在当前浏览器。清理缓存或更换浏览器前，请先</span><span class="home-backup-action"><span data-home-part=".dashboard-card-actions button"></span></span></p>
+            </section>
+          </div>
+          <section class="card recent-training"></section>
+          <footer><span data-i18n="home.version"></span></footer>
+        </div>
       </section>
 
       <section id="training-review" class="view" aria-label="训练复盘" data-i18n-aria-label="record.review"><div class="card" id="training-review-content"></div></section>
@@ -140,9 +192,9 @@
               <b data-i18n="import.ocrFallback">标准导入优先，扫描件再用 OCR 兜底。</b>
               <p data-i18n="import.introduction">Word、Excel、TXT、JSON 和文字层 PDF 会优先走普通导入；扫描 PDF 可先 OCR 成可编辑文本或 DOCX，再人工核对并导入题库。</p>
               <div class="import-stage-tags">
-                <span class="stage-tag active" data-i18n="import.stepFile">1 导入文件</span>
-                <span class="stage-tag" data-i18n="import.stepReview">2 核对结果</span>
-                <span class="stage-tag" data-i18n="import.stepBank">3 创建题库</span>
+                <span class="stage-tag active" data-stage="source" data-i18n="import.stepFile">1 导入文件</span>
+                <span class="stage-tag" data-stage="review" data-i18n="import.stepReview">2 核对结果</span>
+                <span class="stage-tag" data-stage="save" data-i18n="import.stepBank">3 创建题库</span>
               </div>
             </div>
             <div class="import-stage-art">
@@ -155,6 +207,7 @@
             <label><span data-i18n="import.strategy">解析策略</span><select id="import-strategy"><option value="auto" selected data-i18n="import.autoStrategy">自动推荐</option><option value="standard" data-i18n="import.lineStrategy">标准逐行解析</option><option value="volume" data-i18n="import.volumeStrategy">分卷分区三层解析</option><option value="compact" data-i18n="import.compactStrategy">紧凑格式解析</option></select></label>
             <label><span data-i18n="import.uploadFile">上传文件</span><span class="file-control-v615"><input id="import-file" class="file-input-v615" type="file" accept=".txt,.json,.csv,.xlsx,.docx,.doc,.pdf" aria-label="选择要导入的题库文件" data-i18n-aria-label="import.selectBankFile" /><span class="file-button-v615" aria-hidden="true" data-i18n="import.chooseFile">选择文件</span><span class="file-name-v615" id="import-file-name-v615" aria-live="polite" data-i18n="import.noFile">未选择文件</span></span></label>
           </div>
+          <label class="import-source-label" for="import-text" data-i18n="import.sourceText">题库原文</label>
           <textarea id="import-text" placeholder="把题库文本粘贴到这里，或上传 .docx / .xlsx / .csv / .txt / .json / 文字层 PDF 后导入。扫描 PDF 请先使用下方 OCR 测试功能转成文本或 DOCX，再核对导入。支持：A、选项(正确答案)、答案：D、答案：A/B/C、解析：……" data-i18n-placeholder="import.paste"></textarea>
           <div class="ai-import-panel-v99 ai-hidden-v99" id="ai-import-panel-v99">
             <div class="ai-import-panel-head-v99">
@@ -182,7 +235,7 @@
               <button id="ai-import-cancel-btn-v99" class="ghost" type="button" data-i18n="dialog.cancel">取消</button>
               <button id="ai-import-settings-btn-v99" class="ghost ai-hidden-v99" type="button" data-i18n="import.openAi">前往 AI 设置</button>
             </div>
-            <div id="ai-import-status-v99" class="notice" data-i18n="import.waiting">等待开始。</div>
+            <div id="ai-import-status-v99" class="notice" role="status" data-i18n="import.waiting">等待开始。</div>
           </div>
           <div class="ocr-panel hidden" id="ocr-panel">
             <div class="ocr-panel-head">
@@ -270,9 +323,9 @@ C. 判断题
             </div>
             <div class="ai-preview-meta-grid-v991"><div><span data-i18n="ai.provider">服务</span><b id="ai-preview-service-v991" data-i18n="ai.notConfigured">未配置</b></div><div><span data-i18n="ai.model">模型</span><b id="ai-preview-model-v991">—</b></div><div><span data-i18n="import.aiRangeCount">范围内题目</span><b id="ai-preview-range-count-v992" data-i18n="import.aiPreviewCount" data-i18n-values='{"count":0}'>0 题</b></div><div><span data-i18n="import.aiActual">实际处理</span><b id="ai-preview-count-v991" data-i18n="import.aiPreviewCount" data-i18n-values='{"count":0}'>0 题</b></div><div><span data-i18n="import.aiRequests">预计请求</span><b id="ai-preview-request-count-v992" data-i18n="import.aiRequestCount" data-i18n-values='{"count":0}'>0 次</b></div></div>
             <div class="actions ai-import-actions-v99"><button id="ai-preview-start-btn-v991" class="primary" type="button" data-i18n="import.aiProcess">开始处理</button><button id="ai-preview-cancel-btn-v991" class="ghost" type="button" data-i18n="dialog.cancel">取消</button><button id="ai-preview-settings-btn-v991" class="ghost ai-hidden-v99" type="button" data-i18n="import.openAi">前往 AI 设置</button></div>
-            <div id="ai-preview-status-v991" class="notice" data-i18n="import.aiAcceptHint">AI 结果只作为建议，必须由你主动采纳。</div>
+            <div id="ai-preview-status-v991" class="notice" role="status" data-i18n="import.aiAcceptHint">AI 结果只作为建议，必须由你主动采纳。</div>
           </div>
-          <div id="import-summary" class="notice"><span data-i18n="import.noQuestions">尚未识别到题目。</span></div>
+          <div id="import-summary" class="notice" role="status"><span data-i18n="import.noQuestions">尚未识别到题目。</span></div>
           <div id="import-report-panel" class="report-panel hidden"></div>
           <div class="table-wrap"><table id="import-preview"><thead><tr><th><input type="checkbox" id="import-select-all-visible" title="选择当前显示" data-i18n-title="import.selectShown"></th><th data-i18n="import.number">序号</th><th data-i18n="import.type">题型</th><th data-i18n="import.prompt">题干</th><th data-i18n="import.optionCount">选项数</th><th data-i18n="import.answer">答案</th><th data-i18n="import.status">状态</th><th data-i18n="import.actions">操作</th></tr></thead><tbody></tbody></table></div>
         </div>
@@ -285,8 +338,8 @@ C. 判断题
             <div><b data-i18n="banks.manage">题库列表与批量管理</b><span data-i18n="banks.manageInfo">没有题库时可先导入或新建空题库；已有题库可在这里整理、复制、合并和批量导出。</span></div>
             <img src="./media/empty_state_no_question_bank.webp" alt="空题库提示素材" data-i18n-alt="banks.emptyArtwork" />
           </div>
-          <div id="bank-practice-scope-v8916" class="bank-scope-status-v8916"></div>
-          <div class="form-grid">
+          <div id="bank-practice-scope-v8916" class="bank-scope-status-v8916" role="status"></div>
+          <div class="form-grid bank-name-fields">
             <label><span data-i18n="banks.currentName">当前题库名称</span><input id="bank-rename-input" placeholder="输入新名称后点击重命名" data-i18n-placeholder="banks.renamePlaceholder" /></label>
             <label><span data-i18n="banks.mergeSource">合并来源题库</span><select id="merge-bank-select"></select></label>
             <label><span data-i18n="banks.manageActions">管理操作</span><select id="bank-sort-mode"><option value="created" data-i18n="banks.sortCreated">按创建时间</option><option value="name" data-i18n="banks.sortName">按名称</option><option value="count" data-i18n="banks.sortCount">按题量</option></select></label>
@@ -339,7 +392,7 @@ C. 判断题
               </div>
             </div>
           </div>
-          <p class="muted" data-i18n="practice.submitHelp">单题提交：每题提交后查看结果。总提交：先完成作答，最后统一判题，简答题对照参考答案自评。开始后本轮提交方式固定。</p>
+          <p id="practice-submit-help" class="muted" data-i18n="practice.submitHelp">单题提交：每题提交后查看结果。总提交：先完成作答，最后统一判题，简答题对照参考答案自评。开始后本轮提交方式固定。</p>
         </div>
         <div class="interface-language">
           <label for="practice-language" data-i18n="language.name">界面语言</label>
@@ -490,6 +543,7 @@ C. 判断题
               </div>
             </div>
           </div>
+          <h3 class="ai-section-heading" data-i18n="ai.serviceConfig">服务配置</h3>
           <div id="ai-api-settings-fields" class="ai-settings-grid-v99">
             <label><span data-i18n="ai.serviceType">服务类型</span>
               <select id="ai-provider-v99">
@@ -514,13 +568,14 @@ C. 判断题
               <span class="ai-checkbox-row-v99"><input id="ai-remember-key-v99" type="checkbox" /><span data-i18n="ai.browserRemember">在本机浏览器中记住 API Key</span></span>
             </label>
           </div>
+          <h3 class="ai-section-heading" data-i18n="ai.connectionFeedback">连接与诊断</h3>
           <div id="ai-settings-actions" class="actions ai-settings-actions-v99">
             <button id="ai-save-settings-v99" class="primary" type="button" data-i18n="ai.save">保存设置</button>
             <button id="ai-test-connection-v99" class="ghost" type="button" data-i18n="connection.test">测试连接</button>
             <button id="ai-toggle-diagnostics-v375" class="ghost" type="button" data-i18n="ai.showDiagnostic">显示诊断</button>
             <button id="ai-clear-settings-v99" class="ghost danger" type="button" data-i18n="connection.clear">清除配置</button>
           </div>
-          <div id="ai-settings-status-v99" class="notice"><span data-i18n="ai.browserInitialStatus">尚未测试连接。API Key 默认只保留在当前标签页；勾选“在本机浏览器中记住”后也不会进入 Web 完整备份。</span></div>
+          <div id="ai-settings-status-v99" class="notice" role="status"><span data-i18n="ai.browserInitialStatus">尚未测试连接。API Key 默认只保留在当前标签页；勾选“在本机浏览器中记住”后也不会进入 Web 完整备份。</span></div>
           <div id="ai-diagnostics-v375" class="ai-diagnostics-v375 ai-hidden-v99" aria-live="polite">
             <div class="ai-diagnostics-head-v375">
               <div><b id="ai-diagnostics-title-v375" data-i18n="ai.connectionUnknown">连接状态待确认</b><span id="ai-diagnostics-subtitle-v375" data-i18n="ai.untested">尚未测试</span></div>

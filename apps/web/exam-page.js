@@ -184,6 +184,9 @@
       updateShellLayoutByView('exam');
       prewarmMathJaxV56();
       renderExamPaper();
+      if (!document.body.classList.contains('desktop-mist-blue')) {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
     }
 
     // 重绑计时器前确认这仍是当前未交卷的计时考试。
@@ -230,7 +233,8 @@
       let html = `<main class="exam-focus-main-v31"><div class="exam-focus-head"><div><b>${esc(examSession.current.name || i18n.text('exam.defaultName'))}</b><span id="exam-focus-timer">${esc(timerText)}</span>${examSession.current.scopeName ? `<span class="pill">${i18n.html('exam.scopeName', { scope: examSession.current.scopeName })}</span>` : ''}</div><div class="exam-head-actions"><button class="ghost mini-btn focus-mini-btn" id="exam-exit-focus" type="button">${i18n.html('exam.exit')}</button><button class="danger focus-mini-btn" id="exam-submit-focus" type="button">${i18n.html('exam.submit')}</button></div></div><div class="notice warn">${i18n.html('exam.scoringHelp')}</div>`;
       examSession.current.items.forEach((item, i) => {
         const key = examItemKeyV113(item);
-        html += `<div class="exam-q" data-qid="${esc(key)}" id="exam-q-${i + 1}">${questionHtml(examRenderQuestionV113(item), true, i + 1)}</div>`;
+        const question = questionHtml(examRenderQuestionV113(item), true, i + 1, item);
+        html += `<div class="exam-q" data-qid="${esc(key)}" id="exam-q-${i + 1}">${question}</div>`;
       });
 
       html += `<div class="exam-focus-actions"><button class="danger" id="exam-submit-focus-bottom" type="button">${i18n.html('exam.submit')}</button></div></main><aside class="exam-side-v31">${renderExamAnswerCardV30()}</aside>`;
@@ -474,7 +478,8 @@
           analysis = `<br>${i18n.html('question.analysis')}${renderQuestionContent(q.analysis)}`;
         }
 
-        html += `<div class="exam-q" data-result-qid="${esc(key)}">${questionHtml(examRenderQuestionV113(item), true, i + 1)}<div class="feedback ${correct ? 'ok' : 'bad'}">${feedbackAnswerHtmlV58914(q, ans)}${analysis}</div></div>`;
+        const question = questionHtml(examRenderQuestionV113(item), true, i + 1, item);
+        html += `<div class="exam-q" data-result-qid="${esc(key)}">${question}<div class="feedback ${correct ? 'ok' : 'bad'}">${feedbackAnswerHtmlV58914(q, ans)}${analysis}</div></div>`;
       });
 
       $('#exam-card').innerHTML = html;

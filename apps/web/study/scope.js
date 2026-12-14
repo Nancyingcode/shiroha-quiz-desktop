@@ -193,7 +193,11 @@
       const displayName = groupMode || banks[0]?.name ? escape(name) : i18n.html('scope.bank');
       const localizedMarkup = `<b>${displayName}</b><small>${bankCount}${i18n.html('scope.questions', { count: questionCount(banks) })}</small>`;
       const home = select('#home-practice-scope-v8916');
-      if (home) {
+      if (home?.classList.contains('home-scope')) {
+        home.querySelector('h2 b').textContent = groupMode || banks[0]?.name ? name : i18n.text('scope.bank');
+        home.querySelector('.home-bank-count').textContent = groupMode
+          ? `${i18n.text('scope.banks', { count: banks.length })} · ` : '';
+      } else if (home) {
         const title = groupMode ? 'scope.current' : 'scope.bank';
         home.innerHTML = `${i18n.html(title)}${localizedMarkup}`;
       }

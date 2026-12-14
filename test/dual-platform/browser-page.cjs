@@ -159,6 +159,7 @@ test('英文界面扩展：导入诊断、AI 与 WebDAV 使用英文，原题可
   const restoreMode = page.locator('#settings-backup-mode-v23');
   await restoreMode.selectOption('merge');
   await page.locator('#settings-language').selectOption('en');
+  assert.equal(await page.locator('.settings-reset-actions .muted').innerText(), 'Export a complete backup before clearing local data.');
   await page.getByRole('heading', { name: 'Backup and restore' }).waitFor();
   const restoreLabels = [
     'Merge: keep current data and add banks from the backup',
@@ -281,6 +282,7 @@ test('界面语言试点：设置、首页、总提交草稿和结果可以在�
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
   assert.equal(await page.locator('#stat-total-practice').innerText(), '2');
 
+  await page.locator('#nav-more').click();
   await page.locator('.nav[data-view="settings"]').click();
   await page.locator('#settings-backup-mode-v23').selectOption('overwrite');
   await page.locator('#settings-import-backup-v23').click();
@@ -1194,7 +1196,127 @@ test('子路径入口加载全部共享样式且关键控件样式生效', async
     assert.equal(item.loaded, true, item.path);
   }
   const field = await page.locator('#import-bank-name').evaluate((element) => globalThis.getComputedStyle(element).borderRadius);
-  assert.equal(field, '14px');
+  assert.equal(field, '10px');
+});
+
+test('首页布局：练习范围、到期入口及统计在各宽度可达', async (t) => {
+  const initial = dueReviewState();
+  initial.settings.practiceScope = { type: 'group', value: '自建样本' };
+  const page = await pageFor(t, JSON.stringify(initial));
+  page.setDefaultTimeout(4000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  assert.equal(await page.locator('#home-practice-scope-v8916 h2').textContent(), '自建样本');
+  assert.equal(await page.locator('#home-practice-scope-v8916 small').textContent(), '2 个题库 · 8 题');
+  assert.equal(await page.locator('#stat-review-due').textContent(), '5');
+  assert.equal(await page.locator('#start-due-review').count(), 1);
+  assert.equal(await page.locator('#stat-today-rate').textContent(), '—');
+  assert.equal(await page.locator('.home-statistics #stat-records').textContent(), '1');
+  assert.equal(await page.locator('#active-bank-select').inputValue(), 'bank-a');
+  assert.equal(await page.locator('#dashboard footer #home-version-label').count(), 1);
+  const widths = new Map();
+  for (const width of [360, 390, 720, 721, 1099, 1100, 1280, 1281]) {
+    const height = width === 390 ? 844 : 800;
+    await page.setViewportSize({ width, height });
+    // 浏览器先更新样式，再派发媒体查询变化，等导航完成搬移后测量底栏。
+    if (width <= 720) {
+      await page.locator('#nav-more').waitFor();
+    }
+    const box = await page.locator('#dashboard').boundingBox();
+    widths.set(width, box.width);
+    const side = await page.locator('.side').boundingBox();
+    if (width <= 720) {
+      assert.equal(await page.locator('.side button:visible').count(), 5);
+      assert.ok(side.height >= 64 && side.height <= 72);
+      assert.equal(side.y + side.height, height);
+    }
+    for (const selector of ['#home-practice-scope-v8916', '.dashboard-action-card.blue', '#start-due-review']) {
+      const item = await page.locator(selector).boundingBox();
+      assert.ok(item.y >= 0 && item.y + item.height <= (width <= 720 ? side.y : height), width + selector);
+      assert.ok(item.x >= box.x && item.x + item.width <= box.x + box.width + 1, width + selector);
+    }
+  }
+  assert.ok(widths.get(721) >= widths.get(720));
+  assert.ok(widths.get(1281) >= widths.get(1280));
+  const before = await page.locator('#dashboard').boundingBox();
+  await page.locator('#sidebar-toggle').click();
+  assert.deepEqual(await page.locator('#dashboard').boundingBox(), before);
+});
+
+test('首页布局：空题库突出导入并保留练习设置和禁用的零道复习', async (t) => {
+  const initial = { ...webState(), banks: [], activeBankId: '' };
+  const page = await pageFor(t, JSON.stringify(initial));
+  page.setDefaultTimeout(4000);
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  assert.equal(await page.locator('.home-study-actions .dashboard-action-card.green').count(), 1);
+  assert.equal(await page.locator('#stat-review-due').innerText(), '0');
+  assert.ok(await page.locator('#start-due-review').isDisabled());
+  assert.ok(await page.locator('.dashboard-action-card.blue').isVisible());
+  await page.locator('.home-study-actions .dashboard-action-card.green').click();
+  await page.locator('#import.active').waitFor();
+});
+
+test('手机底栏：输入时可视高度变小，导入原文末行仍可见', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#nav-more').click();
+  await page.locator('#nav-dialog [data-view="import"]').click();
+  const field = page.locator('#import-text');
+  await field.fill('第一题\n'.repeat(8));
+  await field.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await page.setViewportSize({ width: 390, height: 416 });
+  await page.keyboard.insertText('末行');
+  await page.waitForFunction(() => {
+    const box = globalThis.document.querySelector('#import-text').getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= globalThis.document.querySelector('.side').getBoundingClientRect().top;
+  }, null, { timeout: 2000 });
+  assert.ok(await field.evaluate((node) => node === node.ownerDocument.activeElement && node.value.endsWith('末行')));
+});
+
+test('临时导航：更多与菜单共用入口，键盘、跨断点、侧栏偏好互不干扰', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  page.setDefaultTimeout(4000);
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('#sidebar-toggle').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const more = page.getByRole('button', { name: '更多', exact: true });
+  const menu = page.getByRole('button', { name: '菜单', exact: true });
+  const dialog = page.locator('#nav-dialog');
+  await more.click();
+  assert.equal(await dialog.locator('.nav').count(), 6);
+  assert.equal(await dialog.locator(':focus').getAttribute('data-view'), 'import');
+  await page.keyboard.press('Escape');
+  assert.ok(await more.evaluate((button) => button === button.ownerDocument.activeElement));
+  await more.click();
+  await dialog.locator('[data-view="import"]').click();
+  await page.locator('#import.active').waitFor();
+  assert.equal(await more.getAttribute('aria-current'), 'page');
+  await page.locator('#import-text').fill('跨断点保留内容');
+  await more.click();
+  await page.setViewportSize({ width: 721, height: 900 });
+  await dialog.waitFor({ state: 'hidden' });
+  await menu.click();
+  assert.equal(await dialog.locator('.nav').count(), 10);
+  assert.equal(await dialog.locator(':focus').getAttribute('data-view'), 'import');
+  await dialog.locator('[data-view="settings"]').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await dialog.locator(':focus').count(), 1);
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+  assert.ok(await menu.evaluate((button) => button === button.ownerDocument.activeElement));
+  await menu.click();
+  await page.setViewportSize({ width: 1100, height: 640 });
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('#sidebar-toggle').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#import-text').inputValue(), '跨断点保留内容');
+  await page.locator('#sidebar-toggle').click();
+  const side = page.locator('.side');
+  const toggle = await page.locator('#sidebar-toggle').boundingBox();
+  const visibleSide = await side.boundingBox();
+  assert.ok(visibleSide.y + visibleSide.height <= toggle.y, '短窗口的滚动区应止于收起按钮上方');
+  await page.locator('.side .nav[data-view="settings"]').click();
+  await page.locator('#settings.active').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#nav-more:focus').waitFor();
 });
 
 test('导航、首页与练习 AI 面板的响应式间距保持一致', async (t) => {
@@ -1209,28 +1331,24 @@ test('导航、首页与练习 AI 面板的响应式间距保持一致', async (
   });
   const selectors = {
     main: '.main',
-    navigation: '.side .nav[data-view="dashboard"]',
+    navigation: '.nav[data-view="dashboard"]',
     side: '.side',
-    kicker: '#dashboard .dashboard-home-main .kicker',
-    description: '#dashboard .dashboard-home-desc',
-    statistic: '#dashboard .dashboard-stat-grid > div',
+    kicker: '#dashboard .home-scope p',
+    description: '#dashboard .home-notes p',
+    statistic: '#dashboard .home-statistics',
     toast: '#app-toast .toast-item',
   };
   const all = (value) => [value, value, value, value];
   const layouts = [
-    { width: 720, nav: ['6px', '2px', '6px', '2px'], main: ['16px', '18px', '174px', '18px'], gap: ['6px', '8px'] },
-    { width: 721, nav: all('12px'), main: ['18px', '32px', '32px', '32px'], gap: ['normal', 'normal'] },
-    { width: 1099, nav: all('12px'), main: ['18px', '32px', '32px', '32px'], gap: ['normal', 'normal'] },
-    { width: 1100, nav: all('10px'), main: ['18px', '0px', '34px', '0px'], gap: ['normal', 'normal'] },
-    { width: 1280, nav: all('10px'), main: ['18px', '0px', '34px', '0px'], gap: ['normal', 'normal'] },
-    { width: 1281, nav: all('11px'), main: ['18px', '0px', '34px', '0px'], gap: ['normal', 'normal'] },
+    { width: 720, main: ['12px', '16px', '84px', '16px'] },
+    { width: 721, main: ['16px', '16px', '24px', '16px'] },
+    { width: 1099, main: ['16px', '24px', '24px', '24px'] },
+    ...[1100, 1280, 1281].map((width) => ({ width, main: ['16px', '24px', '32px', '212px'] })),
   ];
-  for (const {
-    width,
-    nav,
-    main,
-    gap,
-  } of layouts) {
+  for (const { width, main } of layouts) {
+    const phone = width <= 720;
+    const nav = phone ? ['4px', '0px', '4px', '0px'] : ['8px', '12px', '8px', '12px'];
+    const gap = phone ? ['4px', '4px'] : ['normal', 'normal'];
     await page.setViewportSize({ width, height: 900 });
     for (const collapsed of [false, true]) {
       await page.evaluate((value) => globalThis.document.body.classList.toggle('side-collapsed', value), collapsed);
@@ -1239,9 +1357,9 @@ test('导航、首页与练习 AI 面板的响应式间距保持一致', async (
       assert.deepEqual(styles.navigation.padding, nav, `${state} 导航间距`);
       assert.deepEqual(styles.main.padding, main, `${state} 主体间距`);
       assert.deepEqual(styles.side.gap, gap, `${state} 导航行列间距`);
-      assert.deepEqual(styles.kicker.margin, ['0px', '0px', '2px', '0px'], `${state} 首页标签外边距`);
-      assert.deepEqual(styles.description.margin, ['0px', '0px', '4px', '0px'], `${state} 首页说明外边距`);
-      assert.deepEqual(styles.statistic.padding, all('12px'), `${state} 统计卡片间距`);
+      assert.deepEqual(styles.kicker.margin, ['0px', '0px', phone ? '4px' : '8px', '0px'], `${state} 首页标签外边距`);
+      assert.deepEqual(styles.description.margin, ['6px', '0px', '0px', '0px'], `${state} 首页说明外边距`);
+      assert.deepEqual(styles.statistic.padding, all(phone ? '16px' : '20px'), `${state} 统计卡片间距`);
       assert.deepEqual(styles.toast.padding, all('14px'), `${state} 通知卡片间距`);
     }
   }
@@ -1283,6 +1401,7 @@ for (const width of [532, 533, 720, 721]) {
     const page = await pageFor(t, null);
     await page.setViewportSize({ width, height: 860 });
     await page.locator('body[data-storage-state="ready"]').waitFor();
+    await page.locator(width <= 720 ? '#nav-more' : '#nav-menu').click();
     await page.locator('.nav[data-view="import"]').click();
     const artwork = page.locator('#import.active .import-art-main');
     const layout = await artwork.evaluate(async (image) => {
@@ -1677,6 +1796,8 @@ test('恢复后重复初始化不会重复挂载 WebDAV 面板或绑定处理器
     }
     return {
       panels: globalThis.document.querySelectorAll('#webdav-panel-v378').length,
+      resetPanels: globalThis.document.querySelectorAll('.settings-reset-actions').length,
+      importActions: globalThis.document.querySelectorAll('.import-confirm-actions').length,
       modals: globalThis.document.querySelectorAll('#webdav-restore-modal-v378').length,
       sameButton: globalThis.document.getElementById('webdav-test-v378') === button,
       sameHandler: button.onclick === previousHandler,
@@ -1689,6 +1810,8 @@ test('恢复后重复初始化不会重复挂载 WebDAV 面板或绑定处理器
   });
   assert.deepEqual(result, {
     panels: 1,
+    resetPanels: 1,
+    importActions: 1,
     modals: 1,
     sameButton: true,
     sameHandler: true,
@@ -1917,6 +2040,143 @@ test('训练复盘：未知来源不读取当前题库的同 ID 解析', async (
   await page.locator('#training-question .training-analysis').filter({ hasText: '暂无解析' }).waitFor();
   assert.equal(await page.evaluate(() => globalThis.__unknownSourceReads), 0);
 });
+
+test('练习阅读：手机分组标题、三项工具和八题答题卡完整显示', async (t) => {
+  const initial = webState();
+  initial.settings.practiceScope = { type: 'group', value: '自建样本' };
+  const page = await pageFor(t, JSON.stringify(initial));
+  page.setDefaultTimeout(5000);
+  await page.locator('.nav[data-view="practice"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#start-practice-btn').click();
+  const card = page.locator('#practice-card');
+  const title = await card.locator('.question-title').boundingBox();
+  assert.ok(title.y >= 0 && title.y <= 280, `分组练习题干顶边为 ${title.y}`);
+  const tools = card.locator('.practice-tools-v26');
+  const heading = await tools.locator('b').boundingBox();
+  const buttons = await tools.locator('button').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().top));
+  assert.equal(buttons.length, 3);
+  assert.ok(buttons.every((top) => top === buttons[0] && top >= heading.y + heading.height));
+  const jumps = card.locator('[data-practice-jump]');
+  assert.equal(await jumps.count(), 8);
+  assert.ok(await jumps.evaluateAll((nodes) => nodes.every((node) => {
+    const {
+      left,
+      width,
+      height,
+      right,
+    } = node.getBoundingClientRect();
+    return left >= 0 && width >= 44 && height >= 44 && right <= 390;
+  })));
+  await jumps.last().click();
+  assert.match(await card.locator('.practice-round-progress').innerText(), /8 \/ 8/);
+});
+
+test('练习统计：连续英文长库名不挤出隐藏按钮', async (t) => {
+  const initial = webState();
+  initial.banks[0].name = 'unbroken'.repeat(10);
+  const page = await pageFor(t, JSON.stringify(initial));
+  await page.locator('.nav[data-view="practice"]').click();
+  await page.locator('#practice-language').selectOption('en');
+  await page.locator('#start-practice-btn').click();
+  const panel = page.locator('#practice-stat-card-v30');
+  const hide = panel.getByRole('button', { name: 'Hide', exact: true });
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const button = await hide.boundingBox();
+    const card = await panel.boundingBox();
+    assert.ok(button.x + button.width <= Math.min(width, card.x + card.width), `隐藏按钮超出 ${width} 像素布局`);
+    assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth));
+  }
+});
+
+test('练习阅读：手机首屏可暂停、看清短题及选项，复盘按宽度对照作答', async (t) => {
+  const initial = webState();
+  const [short, multiple] = initial.banks[0].questions;
+  initial.banks[0].questions = [short, { ...multiple, category: '整数运算' }];
+  const page = await pageFor(t, JSON.stringify(initial));
+  page.setDefaultTimeout(5000);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('.nav[data-view="practice"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#start-practice-btn').click();
+  const card = page.locator('#practice-card');
+  const title = await card.locator('.question-title').boundingBox();
+  assert.ok(title.y >= 0 && title.y <= 280, `短题题干顶边为 ${title.y}`);
+  const labels = await card.locator('.qmeta').innerText();
+  assert.equal(labels.match(/单选题/g)?.length, 1);
+  const options = card.locator('.option');
+  const second = await options.nth(1).boundingBox();
+  assert.ok(second.y + second.height <= 844);
+  const progress = await card.locator('.practice-round-progress').boundingBox();
+  const pause = await card.locator('#p-pause').boundingBox();
+  assert.ok(pause.y < progress.y + progress.height && progress.y < pause.y + pause.height);
+  await page.locator('#p-pause').click({ trial: true, timeout: 1000 });
+  await options.nth(1).click();
+  assert.equal(await card.locator('.selected input:checked').count(), 1);
+  assert.equal(await card.locator('.option.correct,.option.wrong,.review-option-status').count(), 0);
+  await page.locator('#practice-language').selectOption('en');
+  assert.match(await card.locator('.qmeta').innerText(), /Single choice[\s\S]*单选题/);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const hide = card.getByRole('button', { name: 'Hide', exact: true });
+    assert.ok(await hide.evaluate((node) => node.scrollWidth <= node.clientWidth && node.clientHeight >= 42));
+    await hide.click();
+    await card.locator('.rail-show-btn-v34').click();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#practice-language').selectOption('zh-CN');
+  assert.equal(await card.locator('.selected input:checked').count(), 1);
+  assert.equal((await card.locator('.qmeta').innerText()).match(/单选题/g)?.length, 1);
+  await page.locator('#p-submit').click();
+  await card.locator('.option.wrong').waitFor();
+  assert.match(await options.first().innerText(), /✓ 正确答案/);
+  assert.match(await options.nth(1).innerText(), /✕ 你的选择/);
+  await page.locator('#p-next').click();
+  assert.match(await card.locator('.qmeta').innerText(), /整数运算/);
+  await options.first().click();
+  await page.locator('#p-submit').click();
+  await card.getByText(/漏选/).waitFor();
+  await page.locator('#p-next').click();
+  await page.locator('#practice-review-result').click();
+  const comparison = page.locator('#training-question .training-answer-comparison');
+  const before = await saved(page);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [user, reference] = await comparison.locator(':scope > div').evaluateAll((nodes) => (
+      nodes.map((node) => node.getBoundingClientRect().toJSON())
+    ));
+    assert.ok(width === 390 ? user.bottom <= reference.top : user.right <= reference.left);
+  }
+  assert.equal(await saved(page), before);
+});
+
+for (const mode of ['total', 'exam']) {
+  test(`练习阅读：${mode} 八选项、图片公式与长题干不溢出，交卷前没有正误提示`, async (t) => {
+    const initial = webState();
+    const rich = initial.banks[0].questions.find((question) => question.id === 'rich');
+    initial.banks[0].questions = [{
+      ...rich,
+      question: rich.question + '长题干'.repeat(50),
+      options: [...rich.options, ...Array.from('CDEFGH', (key) => ({ key, text: key.repeat(100) }))],
+    }];
+    const page = await pageFor(t, JSON.stringify(initial));
+    page.setDefaultTimeout(5000);
+    const view = mode === 'exam' ? 'exam' : 'practice';
+    await page.locator(`.nav[data-view="${view}"]`).click();
+    if (view === 'practice') { await page.locator('#practice-submit-mode').selectOption(mode); }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator(`#start-${view}-btn`).click();
+    const card = page.locator(`#${view}-card`);
+    await card.locator('.option[data-key="H"]').click();
+    assert.equal(await card.locator('.option').count(), 8);
+    assert.ok(await card.locator('.question-title .q-formula-inline').isVisible());
+    assert.ok(await card.locator('.option img').isVisible());
+    assert.match(await card.locator('.qmeta').innerText(), /阶段A全题型/);
+    assert.equal(await card.locator('.option.correct,.option.wrong,.review-option-status,.feedback').count(), 0);
+    assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  });
+}
 
 test('训练计时：宽屏统计栏不遮挡暂停按钮', async (t) => {
   const initial = webState(); initial.records = [];
@@ -3230,6 +3490,7 @@ test('收藏详情：翻页、切库与窄屏工具栏', async (t) => {
   const bounds = await button.boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
   await page.locator('#active-bank-select').selectOption('bank-b');
+  await page.locator('#favorites-list-v596 [data-preview-question="same-id"]').waitFor();
   assert.equal(await page.locator('#bank-question-detail').count(), 0);
   assert.equal(await page.locator('#favorites-list-v596 .favorite-question-number').innerText(), '1');
 });
@@ -3266,6 +3527,115 @@ test('收藏详情：迟到正文不覆盖当前页，失败可重试', async (t
   await page.locator('[data-preview-question="favorite-load-20"]').waitFor();
   await page.evaluate(() => globalThis.__finishFavoriteLoad());
   assert.equal(await page.locator('.favorite-question-number').innerText(), '21');
+});
+
+test('Web 管理：先选当前题库，分组范围与跨页勾选在筛选后可核对', async (t) => {
+  const initial = webState();
+  const [first, second] = initial.banks;
+  initial.settings.practiceScope = { type: 'group', value: first.groupName };
+  second.questions = Array.from({ length: 12 }, (_, index) => ({
+    ...first.questions[0], id: `manage-${index}`, question: `练习题 ${index + 1}`,
+  }));
+  const page = await pageFor(t, JSON.stringify(initial));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="banks"]').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const control = page.locator('#bank-current-select-v28');
+  const currentBox = await control.boundingBox();
+  const renameBox = await page.locator('#bank-rename-input').boundingBox();
+  assert.ok(currentBox.y < renameBox.y && currentBox.y + currentBox.height < 700);
+  const firstBank = await page.locator('.bank-card-title-v28 b').first().boundingBox();
+  const navigation = await page.locator('.side').boundingBox();
+  assert.ok(firstBank.y + firstBank.height <= navigation.y, '390px 中文短名称样例首屏可看到题库名');
+  await control.selectOption(second.id);
+  await page.locator('[data-select-bank-question="manage-0"]').check();
+  const scope = page.locator('#bank-practice-scope-v8916');
+  assert.deepEqual(await scope.locator('b').allTextContents(), [second.name, first.groupName]);
+  assert.equal(await scope.getAttribute('role'), 'status');
+  await page.locator('#bank-preview-pager-top').getByRole('button', { name: '下一页', exact: true }).click();
+  await page.locator('[data-select-bank-question="manage-11"]').check();
+  await page.locator('#bank-search-query').fill('练习题 12');
+  const visible = page.locator('#bank-preview tbody tr');
+  assert.equal(await visible.count(), 1);
+  assert.equal(await visible.locator('td').nth(1).innerText(), '12');
+  assert.match(await page.locator('#bank-question-selection').innerText(), /2/);
+  assert.equal(await page.locator('#bank-preview-pager-top + .table-wrap > #bank-preview').count(), 1);
+  assert.ok(await page.locator('#bank-preview').evaluate((table) => {
+    const localScroll = table.parentElement.scrollWidth > table.parentElement.clientWidth;
+    return localScroll && table.ownerDocument.documentElement.scrollWidth <= globalThis.innerWidth;
+  }));
+});
+
+test('Web 管理：窄屏题库更多操作可用键盘展开，不被底栏遮挡', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="banks"]').click();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const menu = page.locator('[data-bank-menu="bank-a"]');
+  await menu.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+  await menu.press('Enter');
+  await page.keyboard.press('Tab');
+  const edit = page.locator('[data-editbank-v45="bank-a"]');
+  assert.ok(await edit.evaluate((button) => button.ownerDocument.activeElement === button));
+  const box = await edit.boundingBox();
+  const navigation = await page.locator('.side').boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 360 && box.y >= 0 && box.y + box.height <= navigation.y);
+  await page.keyboard.press('Enter');
+  await page.locator('#bank-edit-panel-v45:not(.hidden)').waitFor();
+});
+
+test('Web 管理：导入阶段跟随预览与清空，核对后才有确认入口', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="import"]').click();
+  const before = await saved(page);
+  const stage = page.locator('.stage-tag[aria-current="step"]');
+  assert.deepEqual(await stage.allTextContents(), ['1 导入文件']);
+  assert.equal(await page.locator('#import-summary').getAttribute('role'), 'status');
+  const confirm = page.locator('#confirm-import-btn');
+  assert.ok(await confirm.isDisabled());
+  const sourceBox = await page.locator('#import-text').boundingBox();
+  assert.ok(sourceBox.y < (await page.locator('#import-bank-name').boundingBox()).y);
+  await page.locator('#load-sample-btn').click();
+  const source = await page.locator('#import-text').inputValue();
+  await page.locator('#parse-import-btn').click();
+  await page.locator('[data-edit-import="0"]').waitFor();
+  assert.deepEqual(await stage.allTextContents(), ['2 核对结果']);
+  await page.locator('.import-actions-v51 .import-review-link').press('Enter');
+  const title = page.locator('.import-preview-title-v5981 h2');
+  assert.ok(await title.evaluate((heading) => heading.ownerDocument.activeElement === heading));
+  assert.ok(await confirm.isEnabled());
+  assert.ok((await confirm.boundingBox()).y > (await page.locator('#import-preview').boundingBox()).y);
+  assert.equal(await page.locator('#import-text').inputValue(), source);
+  assert.equal(await saved(page), before);
+  await page.locator('#clear-import-btn').click();
+  assert.deepEqual(await stage.allTextContents(), ['1 导入文件']);
+  assert.ok(await confirm.isDisabled());
+});
+
+test('Web 管理：AI 窄屏字段完整可见，备份导出和恢复、清空分区', async (t) => {
+  const page = await pageFor(t, JSON.stringify(webState()));
+  await page.locator('body[data-storage-state="ready"]').waitFor();
+  await page.locator('.nav[data-view="ai-settings"]').click();
+  for (const width of [360, 390, 721]) {
+    await page.setViewportSize({ width, height: 844 });
+    const fields = page.locator('#ai-api-settings-fields :is(input,select)');
+    assert.ok(await fields.evaluateAll((nodes) => nodes.every((node) => {
+      const bounds = node.getBoundingClientRect();
+      const card = node.closest('.card').getBoundingClientRect();
+      return bounds.width > 0 && bounds.left >= card.left && bounds.right <= card.right;
+    })), `AI 字段超出 ${width}px 视口的配置区`);
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.locator('.nav[data-view="settings"]').click();
+  for (const selector of ['#ai-settings-status-v99', '#webdav-status-v378', '#ai-import-status-v99', '#ai-preview-status-v991']) {
+    assert.equal(await page.locator(selector).getAttribute('role'), 'status');
+  }
+  const exports = page.locator('.settings-main-actions-v611');
+  assert.equal(await exports.locator('#settings-export-native-backup-v611, #settings-copy-all-backup-v23').count(), 2);
+  assert.equal(await exports.locator('#reset-data-btn, #settings-import-backup-v23').count(), 0);
+  assert.equal(await page.locator('.webdav-actions-v378 #webdav-clear-v378').count(), 0);
+  assert.ok((await page.locator('#reset-data-btn').boundingBox()).y > (await page.locator('#settings-import-backup-v23').boundingBox()).y);
 });
 
 test('题库批量操作栏保留表格间距，选择提示居中且零选择隐藏', async (t) => {
@@ -3918,7 +4288,7 @@ for (const { title, original, empty } of [
     await ready.waitFor();
     const summary = page.locator('#home-practice-scope-v8916');
     const label = empty ? '当前题库' : initial.banks[1].name;
-    assert.equal(await summary.locator('b').textContent(), label);
+    assert.equal(await summary.locator('h2 b').textContent(), label);
     assert.equal(await summary.locator('small').textContent(), empty ? '0 题' : '1 题');
     await page.locator('#save-all-btn').click();
     await ready.waitFor();
@@ -3928,7 +4298,7 @@ for (const { title, original, empty } of [
     assert.equal(data.banks.length, initial.banks.length);
     await page.reload();
     await ready.waitFor();
-    assert.equal(await summary.locator('b').textContent(), label);
+    assert.equal(await summary.locator('h2 b').textContent(), label);
     assert.equal(await summary.locator('small').textContent(), empty ? '0 题' : '1 题');
   });
 }
@@ -4169,7 +4539,7 @@ test('file URL 支持 ZIP 与文本导入且不依赖可选 PDF/OCR', async (t) 
   );
   assert.equal(styles.length, 8);
   assert(styles.every((item) => item.loaded), JSON.stringify(styles));
-  assert.equal(await page.locator('#import-bank-name').evaluate((element) => globalThis.getComputedStyle(element).borderRadius), '14px');
+  assert.equal(await page.locator('#import-bank-name').evaluate((element) => globalThis.getComputedStyle(element).borderRadius), '10px');
   const scripts = await page.locator('script[src]').evaluateAll(
     (nodes) => nodes.map((node) => node.getAttribute('src')),
   );
@@ -4204,7 +4574,7 @@ test('file URL 支持 ZIP 与文本导入且不依赖可选 PDF/OCR', async (t) 
   assert.equal(scripts.filter((script) => script === dashboardScript).length, 1);
   assert(dashboardIndex > scripts.indexOf('./practice-selection.js') && dashboardIndex < appIndex);
   assert.equal(await page.evaluate(() => typeof globalThis.ShirohaStudyDashboard.create), 'function');
-  assert.equal(await page.locator('#home-practice-scope-v8916 b').count(), 1);
+  assert.equal(await page.locator('#home-practice-scope-v8916 h2 b').count(), 1);
   for (const name of ['./import/ocr-output.js', './import/page.js']) {
     assert.equal(scripts.filter((script) => script === name).length, 1);
     assert(scripts.indexOf(name) > scripts.indexOf('./import/commit.js') && scripts.indexOf(name) < appIndex);

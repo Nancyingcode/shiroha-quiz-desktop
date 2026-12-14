@@ -71,6 +71,7 @@
       syncMode: syncPracticeStartModeFieldsV58916,
     } = practice;
     const { transaction: runMutation, save: saveSilent, renderAll } = actions;
+    const webLayout = !globalThis.document?.body?.classList?.contains('desktop-mist-blue');
     // 复盘快照和请求序号仅属于当前页面；离开时释放引用并使迟到读取失效。
     let trainingReview = null; let trainingReviewRequest = 0; let bound = false;
     // 同一页面只处理一个删除确认；弹窗关闭或事务结束后释放。
@@ -642,12 +643,52 @@
       });
     }
 
+    // 旧明细可能仅保存逐空作答，缺失的字段不能当作空答。没有明细的提前结束快照保留未答状态。
+    function reviewAnswerRow(row) {
+      if (!webLayout || row.status !== 'unanswered' || !row.detail) {
+        return row;
+      }
+
+      const chosen = recordUserAnswers(row.detail, blankAnswersFromDetailV58914(row.detail));
+      if (chosen === null) {
+        return { ...row, status: 'unrecorded' };
+      }
+
+      if (!hasAnswerValueV58914(chosen)) {
+        return row;
+      }
+
+      return { ...row, chosen, status: row.detail.correct === true ? 'correct' : 'wrong' };
+    }
+
+    // 先还原当时作答，原题快照的参考答案和解析独立展示，避免覆盖历史输入。
+    function trainingAnswerComparison(q, chosen, answer, missing) {
+      const multiBlank = isMultiBlankQuestionV58914(q);
+      if (multiBlank && !missing) {
+        return renderMultiBlankComparisonV58914(q.blankAnswers, chosen, true);
+      }
+
+      const userLabel = webLayout ? 'question.recordedChoice' : 'question.userAnswer';
+      const response = missing ? i18n.html('question.notRecorded') : practiceReviewAnswerHtml(q, chosen);
+      const referenceLabel = q.type === 'short' ? 'record.selfAssessAnswer' : 'question.correctAnswerLabel';
+      let reference = i18n.html('question.noBankAnswer');
+      if (multiBlank) {
+        reference = renderMultiBlankComparisonV58914(q.blankAnswers, [], false);
+      } else if (hasAnswerValueV58914(answer)) {
+        reference = practiceReviewAnswerHtml(q, answer);
+      }
+
+      return `<div><b>${i18n.html(userLabel)}</b>${response}</div>
+        <div class="training-reference-answer"><b>${i18n.html(referenceLabel)}</b>${reference}</div>`;
+    }
+
     // 从记录中保存的题目快照还原历史题目，缺少快照时明确提示。
-    function renderTrainingQuestion(row, recordId = '') {
-      if (!row?.question) {
+    function renderTrainingQuestion(source, recordId = '') {
+      if (!source?.question) {
         return `<p class="notice">${i18n.html('record.missingSnapshot')}</p>`;
       }
 
+      const row = reviewAnswerRow(source);
       const q = { ...row.question, type: normalizeWebQuestionType(row.question.type || row.detail?.type) }; const chosen = row.chosen || []; const answer = q.answer || row.detail?.answer || [];
       const title = row.roundNumber
         ? i18n.html('record.roundQuestion', { number: row.roundNumber })
@@ -656,10 +697,11 @@
         ? i18n.html('question.bankPosition', { number: row.bankQuestionNumber })
         : i18n.html('record.bankNumberMissing');
       const stateLabels = { correct: 'record.rightMark', wrong: 'record.wrongMark', unanswered: 'record.unansweredMark', unrecorded: 'question.notRecorded' };
-      const status = i18n.html(stateLabels[row.status]);
-      const comparison = isMultiBlankQuestionV58914(q) ? renderMultiBlankComparisonV58914(q.blankAnswers, chosen, true) : `<div><b>${i18n.html('question.userAnswer')}</b>${practiceReviewAnswerHtml(q, chosen)}</div><div class="training-reference-answer"><b>${i18n.html(q.type === 'short' ? 'record.selfAssessAnswer' : 'question.correctAnswerLabel')}</b>${hasAnswerValueV58914(answer) ? practiceReviewAnswerHtml(q, answer) : i18n.html('question.noBankAnswer')}</div>`;
+      const state = row.status;
+      const status = i18n.html(stateLabels[state]);
+      const comparison = trainingAnswerComparison(q, chosen, answer, state === 'unrecorded');
       // eslint-disable-next-line prefer-template -- 历史数据字段可能是对象，保留 + 的默认转换；字段类型受约束后移除此例外。
-      return `<article class="training-question-content"><div class="qmeta"><b>${title}</b><span class="pill">${bankNumber}</span><span>${esc(label(q.type))}</span><span>${esc(row.bankName)}</span><b class="training-status-${row.status}">${status}</b></div>${row.partial ? `<p class="notice">${i18n.html('record.partialSnapshot')}</p>` : ''}<div class="question-title">${renderQuestionBodyV83(q)}</div>${renderReviewOptions({ ...q, answer }, chosen)}<div class="training-answer-comparison training-status-${row.status}">${comparison}</div>${row.revealed ? `<p class="muted">${i18n.html('record.revealed')}</p>` : ''}${hasAnswerValueV58914(row.draft) ? `<div class="notice"><b>${i18n.html('record.unsubmitted')}</b>${practiceReviewAnswerHtml(q, row.draft)}</div>` : ''}<div class="training-analysis">${renderReviewAnalysis({ bankId: row.bankId, question: { ...q, answer } }, chosen, 'training:' + recordId + ':' + row.index)}</div></article>`;
+      return `<article class="training-question-content"><div class="qmeta"><b>${title}</b><span class="pill">${bankNumber}</span><span class="question-type">${esc(label(q.type))}</span><span>${esc(row.bankName)}</span><b class="training-status-${state}">${status}</b></div>${row.partial ? `<p class="notice">${i18n.html('record.partialSnapshot')}</p>` : ''}<div class="question-title">${renderQuestionBodyV83(q)}</div>${renderReviewOptions({ ...q, answer }, chosen)}<div class="training-answer-comparison training-status-${state}">${comparison}</div>${row.revealed ? `<p class="muted">${i18n.html('record.revealed')}</p>` : ''}${hasAnswerValueV58914(row.draft) ? `<div class="notice"><b>${i18n.html('record.unsubmitted')}</b>${practiceReviewAnswerHtml(q, row.draft)}</div>` : ''}<div class="training-analysis">${renderReviewAnalysis({ bankId: row.bankId, question: { ...q, answer } }, chosen, 'training:' + recordId + ':' + row.index)}</div></article>`;
     }
 
     // 各导航控件共享当前复盘视图，重绘后继续使用对应条目和分页位置。
@@ -707,7 +749,9 @@
       }
 
       const renderVersion = beginNativeRender('training-review');
-      const { record } = view; const rows = ShirohaTraining.reviewRows(record); const counts = { correct: 0, wrong: 0, unanswered: 0, unrecorded: 0 };
+      const { record } = view;
+      const rows = ShirohaTraining.reviewRows(record).map(reviewAnswerRow);
+      const counts = { correct: 0, wrong: 0, unanswered: 0, unrecorded: 0 };
       rows.forEach((row) => {
         counts[row.status] += 1;
       });
