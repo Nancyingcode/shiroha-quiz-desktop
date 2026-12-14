@@ -127,7 +127,8 @@ export async function harnessSmoke(page, startPractice) {
     await page.locator('.nav[data-view="ai-settings"]').click();
     await page.locator('#ai-harness-logout').click();
     await page.waitForFunction(() => document.querySelector('#ai-harness-auth-status')?.textContent === '尚未登录订阅');
-    const loggedOut = await executionStatus(page);
+    // 退出时界面先停用授权，原生清理完成后才能切换程序。
+    const loggedOut = await preparedRuntime(page, 'managed');
     assert.equal(loggedOut.mode, 'harness', '退出登录静默切换了执行方式');
     assert.equal(loggedOut.ready, false);
     assert.equal(loggedOut.credentialStatus, 'missing');
@@ -195,6 +196,9 @@ export async function harnessSwitchingSmoke(page, profile) {
     await page.locator('#ai-harness-adapter').selectOption('codebuddy');
     await page.locator('#ai-codebuddy-settings').waitFor({ state: 'visible' });
     await page.locator('#ai-harness-background').waitFor({ state: 'visible' });
+    // 面板会先展示草稿，等提供方选择写入完成后再通过后台任务切回。
+    await page.locator('#ai-harness-adapter:enabled').waitFor();
+    assert.equal((await executionStatus(page)).adapter, 'codebuddy');
     assert.match(await page.locator('#ai-harness-background-status').innerText(), /Codex.*后台继续/);
     await page.locator('#ai-harness-background-view').click();
     await page.locator('#ai-codex-settings').waitFor({ state: 'visible' });
